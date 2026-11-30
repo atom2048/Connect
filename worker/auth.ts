@@ -24,6 +24,7 @@ async function viewerFromFirebaseBearer(env: Env, request: Request): Promise<Vie
       email: typeof payload.email === 'string' ? payload.email : '',
       image: typeof payload.picture === 'string' ? payload.picture : null,
       role: payload.role === 'admin' ? 'admin' : 'user',
+      authTime: typeof payload.auth_time === 'number' ? payload.auth_time : undefined,
     };
   } catch {
     return null;

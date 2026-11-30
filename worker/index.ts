@@ -32,6 +32,12 @@ import { parseMediaByteRange, resolveMediaByteRange } from './mediaRange';
 import { canonicalPostMediaKey, postMediaObjectKeys, resolveLegacyMediaObjects } from './legacyMedia';
 import { createCommentRecord, createPostRecord, markImportedPostDeleted, recordPollVote, replaceImportedMedia, updateImportedPostVisibility, upsertImportedComment, upsertImportedPost } from './repositories/content';
 import { handleModerationRequest } from './moderation';
+import {
+  createD1R2Adapters,
+  handleAccountDeletionRequest,
+  recordDeletionJobOutcome,
+  recordDeletionJobStart,
+} from './accountDeletion';
 import { resolveAvatarURL } from '../src/avatar.ts';
 export { AIRequestCoordinator } from './ai/coordinator';
 export { OpenRouterAccountControlPlane } from './ai/control-plane';
@@ -1502,6 +1508,28 @@ async function route(request: Request, env: Env): Promise<Response> {
   if (profileAskAiMatch && (request.method === 'POST' || request.method === 'OPTIONS')) {
     const profileId = decodeURIComponent(profileAskAiMatch[1]);
     return profileAskAi(request, env, profileId, 0, (input) => syncFirebaseProfileContext(request, env, input));
+  }
+  if (path === '/api/account/deletion' && request.method === 'POST') {
+    if (!requireDb(env)) return error('database_unavailable', 503);
+    const db = env.DB as unknown as Parameters<typeof createD1R2Adapters>[0];
+    const media = env.MEDIA as unknown as Parameters<typeof createD1R2Adapters>[1];
+    return handleAccountDeletionRequest(request, {
+      getViewer: async (req) => {
+        const { viewer } = await getViewer(env, req);
+        return { viewer: viewer ? { id: viewer.id, authTime: viewer.authTime } : null };
+      },
+      getExpectedConfirmation: async (uid) => {
+        const row = await env.DB!.prepare('SELECT username FROM profiles WHERE id = ?').bind(uid)
+          .first<{ username?: string }>().catch(() => null);
+        // No D1 profile row: fall back to the uid itself as the typed
+        // confirmation (shown only on the owner's settings screen).
+        return row?.username || uid;
+      },
+      adapters: createD1R2Adapters(db, media),
+      recordStart: (uid) => recordDeletionJobStart(db, uid),
+      recordOutcome: (outcome) => recordDeletionJobOutcome(db, outcome),
+      nowSeconds: () => Math.floor(Date.now() / 1000),
+    });
   }
   if (path === '/api/posts' && request.method === 'POST') return createPost(request, env);
   const mediaMatch = path.match(/^\/media\/(.+)$/);

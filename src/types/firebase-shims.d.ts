@@ -17,13 +17,27 @@ declare module 'firebase/app' {
 declare module 'firebase/auth' {
   import type { FirebaseApp } from 'firebase/app';
 
+  export interface UserInfo {
+    providerId: string;
+    uid: string;
+    email: string | null;
+    displayName: string | null;
+    photoURL: string | null;
+  }
+
   export interface User {
     uid: string;
     email: string | null;
     displayName: string | null;
     photoURL: string | null;
+    providerData: UserInfo[];
     getIdToken(forceRefresh?: boolean): Promise<string>;
     getIdTokenResult(forceRefresh?: boolean): Promise<{ claims: Record<string, unknown> }>;
+  }
+
+  export interface AuthCredential {
+    providerId: string;
+    signInMethod: string;
   }
 
   export interface Auth {
@@ -52,11 +66,17 @@ declare module 'firebase/auth' {
     providerId: string;
     constructor(providerId: string);
   }
+  export class EmailAuthProvider implements AuthProvider {
+    providerId: string;
+    static credential(email: string, password: string): AuthCredential;
+  }
 
   export function getAuth(app?: FirebaseApp): Auth;
   export function createUserWithEmailAndPassword(auth: Auth, email: string, password: string): Promise<UserCredential>;
   export function signInWithEmailAndPassword(auth: Auth, email: string, password: string): Promise<UserCredential>;
   export function signInWithPopup(auth: Auth, provider: AuthProvider): Promise<UserCredential>;
+  export function reauthenticateWithCredential(user: User, credential: AuthCredential): Promise<UserCredential>;
+  export function reauthenticateWithPopup(user: User, provider: AuthProvider): Promise<UserCredential>;
   export function signOut(auth: Auth): Promise<void>;
   export function onAuthStateChanged(auth: Auth, callback: (user: User | null) => void | Promise<void>): () => void;
   export function sendPasswordResetEmail(auth: Auth, email: string): Promise<void>;

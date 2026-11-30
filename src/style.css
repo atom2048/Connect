@@ -4697,8 +4697,18 @@ body.composer-fullscreen-open { overflow: hidden; }
   align-items: flex-start;
   flex-direction: column;
   gap: 4px;
-  cursor: not-allowed;
+  cursor: pointer;
   opacity: 1;
+}
+.account-delete-impact,
+.account-delete-notices {
+  margin: 8px 0 12px;
+  padding-left: 20px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.account-delete-notices {
+  color: var(--muted);
 }
 .account-delete-row:hover {
   background: transparent;
