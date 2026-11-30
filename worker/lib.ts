@@ -192,7 +192,11 @@ export function visibilityPredicate(viewerId: string | null, tableAlias = 'p'): 
   const blockedBindings = viewerId ? [viewerId, viewerId] : [];
   if (!viewerId) return { sql: `${tableAlias}.visibility = 'public' AND ${tableAlias}.deleted_at IS NULL`, bindings: [] };
   return {
-    sql: `((${tableAlias}.visibility = 'public' OR ${tableAlias}.author_id = ? OR (${tableAlias}.visibility = 'friends' AND EXISTS (SELECT 1 FROM friendships f WHERE f.status = 'accepted' AND ((f.requester_id = ? AND f.addressee_id = ${tableAlias}.author_id) OR (f.requester_id = ${tableAlias}.author_id AND f.addressee_id = ?)))) AND ${tableAlias}.deleted_at IS NULL ${blocked}))`,
+    // The deleted/block guards must apply to every visibility branch.
+    // Parenthesise the OR group first: with the previous grouping, SQL
+    // precedence bound `deleted_at IS NULL` and the block check only to
+    // the friends branch, so public posts bypassed both guards.
+    sql: `((${tableAlias}.visibility = 'public' OR ${tableAlias}.author_id = ? OR (${tableAlias}.visibility = 'friends' AND EXISTS (SELECT 1 FROM friendships f WHERE f.status = 'accepted' AND ((f.requester_id = ? AND f.addressee_id = ${tableAlias}.author_id) OR (f.requester_id = ${tableAlias}.author_id AND f.addressee_id = ?))))) AND ${tableAlias}.deleted_at IS NULL ${blocked})`,
     bindings: [viewerId, viewerId, viewerId, ...blockedBindings],
   };
 }
