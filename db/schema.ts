@@ -305,6 +305,22 @@ export const rumSamples = sqliteTable('rum_samples', {
   createdAt: timestamp('created_at').notNull(),
 }, (table) => ({ routeIndex: index('rum_route_idx').on(table.route, table.createdAt) }));
 
+/**
+ * Account-deletion job / audit log (migration 0010). Intentionally holds no
+ * email, display name, post content or media keys — only the uid, step
+ * names, per-step counts and timestamps. Completed rows are retained for
+ * 365 days as the deletion audit log; partial rows are kept until resolved.
+ */
+export const accountDeletionJobs = sqliteTable('account_deletion_jobs', {
+  uid: text('uid').primaryKey(),
+  status: text('status').notNull().default('in_progress'),
+  stepsJson: text('steps_json').notNull().default('[]'),
+  attemptCount: integer('attempt_count').notNull().default(0),
+  requestedAt: timestamp('requested_at').notNull(),
+  updatedAt: timestamp('updated_at').notNull(),
+  completedAt: timestamp('completed_at'),
+});
+
 export const migrationState = sqliteTable('migration_state', {
   key: text('key').primaryKey(),
   value: text('value').notNull(),
