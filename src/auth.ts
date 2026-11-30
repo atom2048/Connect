@@ -8,7 +8,10 @@ import {
   GithubAuthProvider,
   FacebookAuthProvider,
   OAuthProvider,
+  EmailAuthProvider,
   onAuthStateChanged,
+  reauthenticateWithCredential,
+  reauthenticateWithPopup,
   sendPasswordResetEmail,
   confirmPasswordReset,
   verifyPasswordResetCode,
@@ -168,6 +171,45 @@ export async function loginWithMicrosoft(): Promise<AuthResult> {
     return { user: result.user, error: null };
   } catch (error) {
     return { user: null, error: getFirebaseErrorMessage(error) };
+  }
+}
+
+function oauthProviderFor(providerId: string) {
+  switch (providerId) {
+    case 'google.com': return new GoogleAuthProvider();
+    case 'github.com': return new GithubAuthProvider();
+    case 'facebook.com': return new FacebookAuthProvider();
+    case 'apple.com': return new OAuthProvider('apple.com');
+    case 'microsoft.com': return new OAuthProvider('microsoft.com');
+    default: return null;
+  }
+}
+
+/**
+ * Re-authenticate the signed-in user immediately before a sensitive
+ * operation (account deletion). Email/password accounts re-enter their
+ * password; social accounts re-run their provider popup. A successful
+ * re-authentication refreshes the ID token's `auth_time` claim, which the
+ * deletion endpoints require to be at most 300 seconds old.
+ */
+export async function reauthenticateCurrentUser(password?: string): Promise<ErrorResult> {
+  const user = auth.currentUser;
+  if (!user) return { error: 'ログインが必要です' };
+  try {
+    const providerIds = user.providerData.map((entry) => entry.providerId);
+    if (providerIds.includes('password')) {
+      if (!password) return { error: 'パスワードを入力してください' };
+      if (!user.email) return { error: 'メールアドレスが確認できません' };
+      await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, password));
+      return { error: null };
+    }
+    const providerId = providerIds.find((id) => id !== 'password') || providerIds[0] || '';
+    const provider = oauthProviderFor(providerId);
+    if (!provider) return { error: 'このログイン方法では再認証できません。いったんログアウトして再ログインしてからお試しください' };
+    await reauthenticateWithPopup(user, provider);
+    return { error: null };
+  } catch (error) {
+    return { error: getFirebaseErrorMessage(error) };
   }
 }
 

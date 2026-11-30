@@ -42,6 +42,13 @@ import QRCode from 'qrcode';
 import jsQR from 'jsqr';
 import type { AuthUser, Post, TimestampLike, UserProfile } from '../types/domain.ts';
 import { openProfileAskAiDialog, setupAiPreferenceSettings } from '../askAi.ts';
+import { requestAccountDeletion } from '../accountDeletion.ts';
+import {
+  ACCOUNT_DELETION_IMPACT,
+  ACCOUNT_DELETION_NOTICES,
+  hasPasswordProvider,
+  isDeletionFormReady,
+} from '../accountDeletionPolicy.ts';
 import { getPostContentKind, type PostContentKind } from '../contentKinds.ts';
 import {
   applyLocalViewedStories,
@@ -777,9 +784,9 @@ export async function renderSettingsPage() {
         </div>
       </section>
       <section class="settings-section account-delete-section">
-        <button class="settings-row account-delete-row" id="settings-delete-account" disabled>
+        <button class="settings-row account-delete-row" id="settings-delete-account">
           <span class="account-delete-title">${t('アカウント削除')}</span>
-          <small>${t('※安全確認フロー準備中')}</small>
+          <small>${t('削除される内容の確認と本人確認のうえで実行します')}</small>
         </button>
       </section>
     </div>
@@ -859,6 +866,9 @@ export async function renderSettingsPage() {
   document.getElementById('settings-edit-profile')?.addEventListener('click', () => { if (profile) openEditProfileModal(profile); });
   void setupAiPreferenceSettings(container);
   document.getElementById('settings-theme')?.addEventListener('click', () => document.getElementById('theme-toggle-btn')?.click());
+  document.getElementById('settings-delete-account')?.addEventListener('click', () => {
+    if (profile) openDeleteAccountModal(profile);
+  });
   document.getElementById('settings-logout')?.addEventListener('click', async () => {
     const button = document.getElementById('settings-logout') as HTMLButtonElement | null;
     if (!button || button.disabled || !window.confirm(t('ログアウトしますか？'))) return;
@@ -1288,6 +1298,95 @@ async function loadProfileFriends(uid: string): Promise<void> {
   } catch (e) {
     content.innerHTML = renderEmptyState(t('読み込みエラー'), '😵');
   }
+}
+
+// ============================================================
+// アカウント削除モーダル
+// 削除対象の明示 → チェックボックスで同意 → ユーザー名の入力 →
+// パスワード再入力（メール/パスワードアカウントのみ）→ 実行。
+// 1クリックでは絶対に削除が始まらない設計。サーバー側でも再認証の
+// 新しさ（auth_time）と入力ユーザー名を再検証する。
+// ============================================================
+function openDeleteAccountModal(profile: EditableProfile): void {
+  const username = String(profile.username || '');
+  const providerIds = auth.currentUser?.providerData.map((entry) => entry.providerId) || [];
+  const requiresPassword = hasPasswordProvider(providerIds);
+  const impactItems = ACCOUNT_DELETION_IMPACT.map((item) => `<li>${escapeHtml(item)}</li>`).join('');
+  const noticeItems = ACCOUNT_DELETION_NOTICES.map((item) => `<li>${escapeHtml(item)}</li>`).join('');
+  const content = `
+    <div class="account-delete-modal">
+      <p>${t('アカウントを削除すると、以下がすべて削除されます。')}</p>
+      <ul class="account-delete-impact">${impactItems}</ul>
+      <ul class="account-delete-notices">${noticeItems}</ul>
+      <form id="delete-account-form">
+        <div class="form-group">
+          <label class="settings-row settings-toggle">
+            <span>${t('削除される内容と、取り消せないことを理解しました')}</span>
+            <input type="checkbox" id="delete-account-ack">
+          </label>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="delete-account-confirmation">${t('確認のため、あなたのユーザー名を入力してください')}: @${escapeHtml(username)}</label>
+          <input type="text" class="form-input" id="delete-account-confirmation" autocomplete="off" placeholder="@${escapeHtml(username)}">
+        </div>
+        ${requiresPassword ? `
+        <div class="form-group">
+          <label class="form-label" for="delete-account-password">${t('本人確認のためパスワードを再入力してください')}</label>
+          <input type="password" class="form-input" id="delete-account-password" autocomplete="current-password">
+        </div>` : `<p class="form-hint">${t('実行時にログイン方法での再認証（ポップアップ）が表示されます')}</p>`}
+        <div class="form-error" id="delete-account-error" role="alert"></div>
+        <button type="submit" class="btn btn-danger btn-full" id="delete-account-submit" disabled>${t('アカウントを完全に削除する')}</button>
+      </form>
+    </div>
+  `;
+  document.body.insertAdjacentHTML('beforeend', renderModal(t('アカウント削除'), content));
+  const overlay = getElementById<HTMLElement>('modal-overlay');
+  overlay?.addEventListener('click', (e) => { if (e.target === overlay) overlay?.remove(); });
+  getElementById<HTMLButtonElement>('modal-close')?.addEventListener('click', () => overlay?.remove());
+
+  const ack = getElementById<HTMLInputElement>('delete-account-ack');
+  const confirmation = getElementById<HTMLInputElement>('delete-account-confirmation');
+  const password = getElementById<HTMLInputElement>('delete-account-password');
+  const submit = getElementById<HTMLButtonElement>('delete-account-submit');
+  const errorBox = getElementById<HTMLElement>('delete-account-error');
+  const refreshReady = (): void => {
+    if (!submit) return;
+    submit.disabled = !isDeletionFormReady({
+      confirmation: confirmation?.value || '',
+      username,
+      acknowledged: ack?.checked === true,
+      requiresPassword,
+      password: password?.value || '',
+    });
+  };
+  ack?.addEventListener('change', refreshReady);
+  confirmation?.addEventListener('input', refreshReady);
+  password?.addEventListener('input', refreshReady);
+
+  getElementById<HTMLFormElement>('delete-account-form')?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (!submit || submit.disabled) return;
+    submit.disabled = true;
+    submit.textContent = t('削除しています…');
+    if (errorBox) errorBox.textContent = '';
+    const result = await requestAccountDeletion({
+      confirmation: confirmation?.value || '',
+      password: password?.value || undefined,
+    });
+    if (result.ok) {
+      overlay?.remove();
+      showAppToast(t('アカウントを削除しました'), 'success');
+      window.location.hash = '#/login';
+      return;
+    }
+    if (errorBox) {
+      errorBox.textContent = result.phase === 'reauth'
+        ? (result.error || t('本人確認に失敗しました'))
+        : `${result.error || t('削除に失敗しました')}${result.failedStep ? `（未完了の工程: ${result.failedStep}）` : ''} ${t('データが残っている場合は、もう一度この操作を行うと続きから削除されます。')}`;
+    }
+    submit.disabled = false;
+    submit.textContent = t('アカウントを完全に削除する');
+  });
 }
 
 // ============================================================
