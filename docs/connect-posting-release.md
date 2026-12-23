@@ -13,12 +13,12 @@
 2. Preview の Firebase と Worker の接続先を確認する。本番と共有している場合は読み取り確認に限定する。投稿や権限の試験は隔離した Firebase、D1、R2 で行う。
 3. 本番適用済みの `0010_post_acl_and_scheduling.sql` と `0011_acl_projection_media.sql` が台帳にあることを確認する。Worker 更新に先立って `0012_comment_media_cleanup.sql` を適用し、追加された掃除用テーブルを確認する。既存の `content_source` とコメントの `media_json` を使用する。
 4. Firebase の既存 Cloud Tasks OIDC サービスアカウントで予約タスクの生成と処理を確認する。Functions のデプロイは `enqueueScheduledPostPublication`、`processPushDeliveryTask`、`reconcileNotificationPipeline` と通知種別の変更対象を指定して行い、既存の ACL 投影・QR・アカウント関連関数を保持する。
-5. Worker を更新し、旧フロントエンドの読み取りと投稿メディアを確認する。Vercel の Preview から新しい `/api/content` がそのプロジェクトの Firestore に到達することを確認する。
-6. 新しいフロントエンドが公開された後、Firestore Rules を反映する。旧フロントエンドが行う横断 SDK クエリは新ルールで拒否されるため、反映順序を逆にすると旧フィードが動作しない。
-7. 旧引用スナップショットは `node scripts/archive-legacy-quote-snapshots.mjs --project connect-b5e82` で件数を調べ、同じコマンドに `--apply` を付けて管理者専用の履歴へ移す。処理は再実行できる。Rules の公開前にこの移行と確認を終える。
+5. Worker の新バージョンを登録する。Vercel の Preview から新しい `/api/content` がそのプロジェクトの Firestore に到達することを確認する。
+6. 新しいフロントエンドを公開し、旧引用スナップショットを移す。`node scripts/archive-legacy-quote-snapshots.mjs --project connect-b5e82` で件数を調べ、同じコマンドに `--apply` を付けて管理者専用の履歴へ移す。処理は再実行できる。
+7. Firestore Rules を反映してから Worker の配信を切り替える。新しいコメント経路には親投稿の閲覧権限を検証する Firestore Rules が必要で、旧フロントエンドの横断 SDK クエリは新ルールで拒否されるため、この順序を保つ。
 8. 旧添付では Worker の `/api/media/legacy` が現行の投稿・コメントの閲覧権限を確認し、D1 の `legacy_media_map` に登録済みの R2 オブジェクトに対して有効期限 2 分の URL を発行する。2026-12-23 の本番調査では対象 238 の旧 Firebase URL がすべて 403 を返した。
    Firebase Storage SDK と旧 DM に対するクライアント直接アクセスは配信中のルールと同じく拒否する。
-9. Firestore と D1 のアクセス制御を確認する。D1 の公開・メディア・コメント API では、投影された Firestore コメントにも D1 のブロックを適用する。本番 D1 のブロックは 2026-12-23 時点で 0 件。Firestore 側から利用するブロック機能を追加する際には、両経路を同期する。
+9. Firestore と D1 のアクセス制御を確認する。Firestore の直接読み取りと Vercel のコンテンツ API は Firestore の `userBlocks` を適用する。D1 の公開・メディア・コメント API は D1 のブロックを適用する。本番 D1 のブロックは 2026-12-23 時点で 0 件。
 
 ## 切り戻し
 

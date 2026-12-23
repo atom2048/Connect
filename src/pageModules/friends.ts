@@ -507,17 +507,20 @@ export async function openFriendQrScanner(currentUser: CurrentUser): Promise<voi
     stream?.getTracks().forEach(track => track.stop());
     video.srcObject = null;
   }
-  const { default: jsQR } = await import('jsqr');
   const canvas = document.createElement('canvas');
   const context = canvas.getContext('2d', { willReadFrequently: true });
-  const decode = (source: CanvasImageSource, width: number, height: number) => {
+  let decoder: typeof import('jsqr') | undefined;
+  let decoderRequest: Promise<typeof import('jsqr')> | undefined;
+  const decode = async (source: CanvasImageSource, width: number, height: number) => {
     if (!context || !width || !height) return '';
+    decoder ??= await (decoderRequest ??= import('jsqr'));
+    if (!video.isConnected) return '';
     const scale = Math.min(1, 1600 / Math.max(width, height));
     canvas.width = Math.max(1, Math.round(width * scale));
     canvas.height = Math.max(1, Math.round(height * scale));
     context.drawImage(source, 0, 0, canvas.width, canvas.height);
     const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
-    return jsQR(pixels.data, pixels.width, pixels.height)?.data || '';
+    return decoder.default(pixels.data, pixels.width, pixels.height)?.data || '';
   };
   document.getElementById('friend-qr-file')?.addEventListener('change', async event => {
     const field = event.currentTarget as HTMLInputElement;
@@ -527,8 +530,9 @@ export async function openFriendQrScanner(currentUser: CurrentUser): Promise<voi
     try {
       const bitmap = await createImageBitmap(file);
       let payload = '';
-      try { payload = decode(bitmap, bitmap.width, bitmap.height); }
+      try { payload = await decode(bitmap, bitmap.width, bitmap.height); }
       finally { bitmap.close(); }
+      if (!video.isConnected) return;
       if (!payload) throw new Error('QRコードが見つかりません');
       if (await handleFriendQrPayload(payload, currentUser)) stopCamera();
     } catch {
@@ -547,16 +551,22 @@ export async function openFriendQrScanner(currentUser: CurrentUser): Promise<voi
     if (status) status.textContent = t('QRコードをカメラに映してください');
     const scan = async () => {
       if (stopped || !video.isConnected) return stopCamera();
-      const payload = decode(video, video.videoWidth, video.videoHeight);
+      const payload = await decode(video, video.videoWidth, video.videoHeight);
+      if (stopped || !video.isConnected) return stopCamera();
       if (payload) {
         stopCamera();
         await handleFriendQrPayload(payload, currentUser);
         return;
       }
-      setTimeout((): void => { void scan(); }, 200);
+      setTimeout((): void => {
+        void scan().catch(() => {
+          stopCamera();
+          if (status) status.textContent = '画像またはプロフィールURLを使ってください。';
+        });
+      }, 200);
     };
     await video.play();
-    void scan();
+    await scan();
   } catch {
     stopCamera();
     if (status) status.textContent = 'カメラを利用できません。画像またはプロフィールURLを使ってください。';

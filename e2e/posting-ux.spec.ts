@@ -1,4 +1,36 @@
 import { expect, test } from '@playwright/test';
+import QRCode from 'qrcode';
+
+test('reads a QR image selected before the decoder finishes loading after camera denial', async ({ page, baseURL }) => {
+  await page.route('**/api/test/bootstrap', route => route.fulfill({ json: { profile: null, posts: [] } }));
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
+      value: async () => { throw new DOMException('Camera permission denied', 'NotAllowedError'); },
+    });
+  });
+  let releaseDecoder!: () => void;
+  const holdDecoder = new Promise<void>(resolve => { releaseDecoder = resolve; });
+  let decoderRequests = 0;
+  await page.route(/\/[^?#]*jsqr[^?#]*\.js(?:\?|$)/i, async route => {
+    decoderRequests++;
+    await holdDecoder;
+    await route.continue();
+  });
+  await page.goto('/tests/browser/');
+  try {
+    await page.evaluate(async () => {
+      const { openFriendQrScanner } = await import('/src/pageModules/friends.ts');
+      void openFriendQrScanner({ uid: 'self-profile' });
+    });
+    const code = await QRCode.toBuffer(`${baseURL}/#/profile/self-profile`, { width: 360, margin: 4 });
+    await page.locator('#friend-qr-file').setInputFiles({ name: 'connect-profile.png', mimeType: 'image/png', buffer: code });
+  } finally {
+    releaseDecoder();
+  }
+  await expect(page.locator('#friend-qr-scan-status')).toContainText('カメラを利用できません');
+  await expect(page.locator('#friend-qr-result')).toContainText('別のユーザーのConnectプロフィールURL');
+  expect(decoderRequests).toBeGreaterThan(0);
+});
 
 test('portrait and landscape images stay inside the feed at narrow and desktop widths', async ({ page }) => {
   await page.route('**/api/test/bootstrap', route => route.fulfill({ json: { profile: null, posts: [] } }));
