@@ -4294,7 +4294,6 @@ export function setupCommentEditButtons(
         if (!input || !saveButton) return;
         saveButton.disabled = true;
         if (cancelButton) cancelButton.disabled = true;
-        saveButton.textContent = t('保存中...');
         try {
           const updated = await updateComment(commentId, currentUser.uid, { text: nextText });
           const canonicalText = String(updated.text ?? nextText);

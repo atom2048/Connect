@@ -289,7 +289,6 @@ export async function renderLoginPage() {
     const submitBtn = getRequiredElement('login-submit', HTMLButtonElement);
     errorEl.textContent = '';
     submitBtn.disabled = true;
-    submitBtn.textContent = t('ログイン中...');
     const { user, error } = await loginWithEmail(email, password);
     if (error) {
       errorEl.textContent = error;
@@ -309,7 +308,6 @@ export async function renderLoginPage() {
     const submitBtn = getRequiredElement('register-submit', HTMLButtonElement);
     errorEl.textContent = '';
     submitBtn.disabled = true;
-    submitBtn.textContent = t('作成中...');
     const { user, error } = await registerWithEmail(email, password, name);
     if (error) {
       errorEl.textContent = error;
@@ -438,7 +436,6 @@ export async function renderResetPasswordPage() {
       return;
     }
     submitBtn.disabled = true;
-    submitBtn.textContent = t('更新中...');
     const { error } = await confirmResetPassword(code, password);
     submitBtn.disabled = false;
     submitBtn.textContent = t('パスワードを更新');

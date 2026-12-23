@@ -574,27 +574,6 @@ h1, h2, p { overflow-wrap: anywhere; }
   line-height: 1.7;
 }
 
-.skeleton-card {
-  overflow: hidden;
-  min-height: 138px;
-  padding: 21px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-}
-.skeleton-line {
-  display: block;
-  height: 11px;
-  margin: 11px 0;
-  background: linear-gradient(90deg, var(--surface-subtle) 25%, color-mix(in srgb, var(--surface-subtle) 45%, var(--surface)) 45%, var(--surface-subtle) 65%);
-  background-size: 300% 100%;
-  border-radius: 6px;
-  animation: shimmer 1.25s linear infinite;
-}
-.skeleton-line-0 { width: 38%; }
-.skeleton-line-1 { width: 90%; }
-.skeleton-line-2 { width: 70%; }
-@keyframes shimmer { to { background-position: -300% 0; } }
 .load-more { width: 100%; }
 
 .result-caption {

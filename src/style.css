@@ -2858,57 +2858,6 @@ body.comment-modal-open .modal-container {
   margin-top: 2px;
 }
 
-.skeleton-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-height: 160px;
-}
-
-.skeleton-card {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 14px;
-  border-radius: var(--radius);
-  background: var(--card-bg);
-  border: 1px solid var(--card-border);
-  box-shadow: var(--card-shadow);
-}
-
-.skeleton-avatar,
-.skeleton-line {
-  background: linear-gradient(90deg, var(--input-border), var(--input-bg), var(--input-border));
-  background-size: 200% 100%;
-  animation: skeletonPulse 1.2s ease-in-out infinite;
-}
-
-.skeleton-avatar {
-  width: 42px;
-  height: 42px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-
-.skeleton-lines {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.skeleton-line {
-  height: 12px;
-  border-radius: 999px;
-}
-
-.skeleton-line-short { width: 42%; }
-
-@keyframes skeletonPulse {
-  from { background-position: 200% 0; }
-  to { background-position: -200% 0; }
-}
-
 .empty-state {
   display: flex;
   flex-direction: column;

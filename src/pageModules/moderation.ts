@@ -107,19 +107,17 @@ export async function renderAdminModerationPage(): Promise<void> {
   if (!root || !form || !status || !results || !moreButton) return;
   let nextCursor: string | null = null;
   let currentPosts: ModerationPost[] = [];
+  let currentRequest = 0;
 
   const loadPosts = async (append = false): Promise<void> => {
-    if (!append) {
-      currentPosts = [];
-      results.innerHTML = '';
-      nextCursor = null;
-    }
-    status.textContent = '投稿を読み込んでいます…';
-    moreButton.hidden = true;
+    const request = ++currentRequest;
+    moreButton.disabled = true;
+    results.setAttribute('aria-busy', 'true');
     const query = queryFromForm(form);
     if (append && nextCursor) query.set('cursor', nextCursor);
     try {
       const payload = await apiRequest(`/api/admin/moderation/posts?${query.toString()}`) as ListResponse;
+      if (request !== currentRequest) return;
       const page = Array.isArray(payload.posts) ? payload.posts : [];
       currentPosts = append ? [...currentPosts, ...page] : page;
       results.innerHTML = currentPosts.length ? currentPosts.map(postRow).join('') : '<div class="moderation-empty">条件に合う投稿はありません。</div>';
@@ -127,13 +125,18 @@ export async function renderAdminModerationPage(): Promise<void> {
       moreButton.hidden = !nextCursor;
       status.textContent = payload.scanLimitReached ? '検索範囲が大きいため一部を表示しています。続けて読み込めます。' : `${currentPosts.length} 件を表示中 · 通報件数の多い投稿から表示`;
     } catch (cause) {
+      if (request !== currentRequest) return;
       const failure = cause as Error & { status?: number };
       status.textContent = failure.status === 403
         ? '管理者権限がありません。Firebaseのrole=adminカスタムクレームを確認してください。'
         : failure.status === 401
           ? '認証が必要です。ログインし直してください。'
           : '一覧を取得できませんでした。データベース移行状態と接続を確認してください。';
-      results.innerHTML = '';
+    } finally {
+      if (request === currentRequest) {
+        moreButton.disabled = false;
+        results.removeAttribute('aria-busy');
+      }
     }
   };
 
@@ -141,7 +144,6 @@ export async function renderAdminModerationPage(): Promise<void> {
     const auditSection = root.querySelector<HTMLElement>('[data-audit-section]');
     if (!auditSection) return;
     auditSection.hidden = false;
-    auditSection.innerHTML = '<p role="status">監査履歴と異議申し立てを読み込んでいます…</p>';
     try {
       const [auditPayload, appealPayload] = await Promise.all([
         apiRequest('/api/admin/moderation/audit'),

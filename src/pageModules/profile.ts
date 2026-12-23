@@ -757,10 +757,10 @@ export async function renderSettingsPage() {
         <div class="settings-row settings-push-row">
             <span class="settings-push-copy">
             <strong>${t('この端末のPush通知')}</strong>
-            <small id="settings-push-status" role="status" aria-live="polite">${t('通知状態を確認中…')}</small>
+            <small id="settings-push-status" role="status" aria-live="polite"></small>
               <small id="settings-push-device-count" class="settings-push-device-count"></small>
           </span>
-          <button type="button" class="btn btn-secondary btn-sm" id="settings-push-toggle" disabled aria-busy="true">${t('確認中…')}</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="settings-push-toggle" disabled aria-busy="true">${t('ONにする')}</button>
         </div>
         ${notificationRows.map(([key, label]) => `
           <label class="settings-row settings-toggle">
@@ -805,7 +805,7 @@ export async function renderSettingsPage() {
           <select id="settings-ai-media"><option value="DISABLED">許可しない</option><option value="PUBLIC_ONLY">公開投稿のみ</option><option value="AUTHORIZED_CONTEXT">閲覧を許可した投稿</option></select>
         </label>
         <div class="settings-muted-box">画像に写る第三者の同意や、画像内の個人情報を送信前に完全検知できるものではありません。</div>
-        <p class="settings-ai-state" data-ai-preference-state>AI設定を確認中...</p>
+        <p class="settings-ai-state" data-ai-preference-state aria-live="polite"></p>
         <button type="button" class="btn btn-primary" id="settings-ai-save">AI設定を保存</button>
         <div class="settings-muted-box" data-ai-admin-tools hidden>
           <strong>Production admin verification</strong>
@@ -876,7 +876,6 @@ export async function renderSettingsPage() {
     const retryStatus = pushButton.dataset.pushAction === 'retry';
     pushButton.disabled = true;
     pushButton.setAttribute('aria-busy', 'true');
-    pushButton.textContent = retryStatus ? t('確認中…') : t('処理中…');
     try {
       if (retryStatus) {
         renderPushStatus(await getPushStatus());
@@ -1463,7 +1462,6 @@ function openEditProfileModal(profile: EditableProfile): void {
     const submitBtn = form?.querySelector<HTMLButtonElement>('button[type="submit"]');
     if (!submitBtn) return;
     submitBtn.disabled = true;
-    submitBtn.textContent = t('保存中...');
 
     try {
       let photoURL = profile.photoURL || '';

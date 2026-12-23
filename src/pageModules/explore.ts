@@ -512,13 +512,7 @@ function getExploreNewsFallback(): ExploreNewsData {
   const stored = readStoredExploreNewsCache();
   if (exploreNewsCache) return exploreNewsCache;
   if (stored?.data) return stored.data;
-  return {
-    items: [
-      { category: 'ニュース', title: '主要ニュースを更新中', source: 'Connect News', summary: '最新記事を取得しています。少し待つと自動で更新されます。', heat: 0, articles: [] },
-      { category: 'エンタメ', title: 'エンタメ記事を更新中', source: 'Connect News', summary: '映画、音楽、アニメなどの記事を取得しています。', heat: 0, articles: [] },
-      { category: 'スポーツ', title: 'スポーツ記事を更新中', source: 'Connect News', summary: '試合結果や注目ニュースを取得しています。', heat: 0, articles: [] },
-    ],
-  };
+  return { items: [] };
 }
 
 async function fetchExploreNewsData(force = false): Promise<ExploreNewsData> {
@@ -586,15 +580,7 @@ async function loadExploreNews(options: LoadExploreNewsOptions = {}): Promise<vo
     container.querySelector('.news-refresh-status')?.remove();
     refreshButton.disabled = true;
     refreshButton.setAttribute('aria-busy', 'true');
-    refreshButton.textContent = t('更新中…');
-    const status = document.createElement('span');
-    status.className = 'news-refresh-status';
-    status.setAttribute('role', 'status');
-    status.textContent = t('ニュースを更新しています…');
-    refreshButton.insertAdjacentElement('afterend', status);
     container.setAttribute('aria-busy', 'true');
-  } else {
-    container.innerHTML = renderLoadingSpinner();
   }
   try {
     let data = options.force

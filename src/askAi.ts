@@ -319,10 +319,8 @@ async function openAskAiDialog(postId: string, hasImages: boolean, options: AskA
     loading = true;
     controller = new AbortController();
     submitButton.disabled = true;
-    submitButton.textContent = '分析中…';
     if (cancelButton) cancelButton.textContent = 'キャンセル';
     if (error) error.hidden = true;
-    if (result) result.hidden = true;
     try {
       const mediaMode = overlay.querySelector<HTMLInputElement>('input[name="ask-ai-media-mode"]:checked')?.value || 'exclude';
       const requestBody: Record<string, unknown> = { question: value, mediaMode };
@@ -504,7 +502,6 @@ export async function setupAiPreferenceSettings(container: HTMLElement): Promise
   });
   integrityButton?.addEventListener('click', async () => {
     integrityButton.disabled = true;
-    if (adminState) adminState.textContent = 'Migration integrityを確認中...';
     try {
       const response = await authorizedFetch('/api/admin/integrity');
       const payload = await response.json() as Record<string, unknown>;
@@ -519,7 +516,6 @@ export async function setupAiPreferenceSettings(container: HTMLElement): Promise
     // chain-stop policy and does not send a follow-up endpoint request after
     // an upstream 429.
     predeployButton.disabled = true;
-    if (adminState) adminState.textContent = 'OpenRouter predeployを1回実行中...';
     try {
       const response = await authorizedFetch('/api/admin/ai/predeploy', { method: 'POST' });
       const payload = await response.json() as Record<string, unknown>;

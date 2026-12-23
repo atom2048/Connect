@@ -136,6 +136,15 @@ describe('initial load progress', () => {
     expect(source).not.toMatch(/setInterval|setTimeout|requestAnimationFrame|Math\.random/);
   });
 
+  it('keeps ordinary navigation and form labels steady during requests', async () => {
+    const files = ['askAi.ts', 'pageModules/auth.ts', 'pageModules/profile.ts', 'pageModules/explore.ts',
+      'pageModules/home.ts', 'pageModules/moderation.ts', 'react/App.tsx'];
+    const views = await Promise.all(files.map(file => readFile(new URL('../src/' + file, import.meta.url), 'utf8')));
+    for (const view of views) {
+      expect(view).not.toMatch(/(?:読み込んでいます|通知状態を確認中|AI設定を確認中|主要ニュースを更新中|ニュースを更新しています|(?:ログイン|作成|保存|更新|処理|分析)中(?:\.{3}|…))/);
+    }
+  });
+
   it('uses one integer value for the DOM label, ARIA value, and bar width', async () => {
     const [main, style] = await Promise.all([
       readFile(new URL('../src/main.ts', import.meta.url), 'utf8').then(source => source.replace(/\r\n/g, '\n')),
