@@ -16,7 +16,8 @@
 5. Worker を更新し、旧フロントエンドの読み取りと投稿メディアを確認する。Vercel の Preview から新しい `/api/content` がそのプロジェクトの Firestore に到達することを確認する。
 6. 新しいフロントエンドが公開された後、Firestore Rules を反映する。旧フロントエンドが行う横断 SDK クエリは新ルールで拒否されるため、反映順序を逆にすると旧フィードが動作しない。
 7. 旧引用スナップショットは `node scripts/archive-legacy-quote-snapshots.mjs --project connect-b5e82` で件数を調べ、同じコマンドに `--apply` を付けて管理者専用の履歴へ移す。処理は再実行できる。Rules の公開前にこの移行と確認を終える。
-8. 旧 Storage URL のダウンロードトークン、Firestore と D1 間のブロック照合、隔離 Preview と本番の実操作を確認するまで、本番ブランチへの統合を完了扱いにしない。
+8. 旧添付を参照している場合は、Vercel の `FIREBASE_SERVICE_ACCOUNT_JSON` と `VITE_FIREBASE_STORAGE_BUCKET` で `/api/content` の `legacy-media` が対象オブジェクトを読めることを確認する。現行の投稿・コメントを照合し、許可された既存オブジェクトだけに有効期限 2 分の URL を発行する。2026-12-23 の本番調査では対象 238 オブジェクトに有効な Firebase ダウンロードトークンは存在せず、旧 URL はすべて 403 だった。
+9. Firestore と D1 のアクセス制御を確認する。D1 の公開・メディア・コメント API では、投影された Firestore コメントにも D1 のブロックを適用する。本番 D1 のブロックは 2026-12-23 時点で 0 件。Firestore 側から利用するブロック機能を追加する際には、両経路を同期する。
 
 ## 切り戻し
 

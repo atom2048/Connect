@@ -40,6 +40,17 @@ export function storagePathFromMediaURL(value: string): string {
 
 export type PostMediaKind = 'image' | 'video';
 
+export function isLegacyFirebaseMediaURL(value: string, namespace: 'posts' | 'comments'): boolean {
+  try {
+    const url = new URL(value);
+    const encodedPath = /^\/v0\/b\/[^/]+\/o\/(.+)$/.exec(url.pathname)?.[1];
+    return url.origin === 'https://firebasestorage.googleapis.com'
+      && Boolean(encodedPath && decodeURIComponent(encodedPath).startsWith(namespace + '/'));
+  } catch {
+    return false;
+  }
+}
+
 /** Old uid/file routes need the same post-scoped lookup as posts/uid/file routes. */
 export function isProtectedPostMediaRoute(route: string): boolean {
   if (/^\/media\/(?:migration|posts)\//.test(route)) return true;

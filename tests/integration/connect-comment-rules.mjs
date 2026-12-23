@@ -27,7 +27,15 @@ const createClient = async name => {
 const adminApp = initializeAdminApp({ projectId });
 const admin = getAdminFirestore(adminApp);
 const { createContentHandler } = await import('../../api/content.js');
-const handleContent = createContentHandler(admin, request => getAdminAuth(adminApp).verifyIdToken(request.headers.authorization.slice(7)));
+const legacyBucket = projectId + '.appspot.com';
+process.env.FIREBASE_STORAGE_BUCKET = legacyBucket;
+const signRequests = [];
+const handleContent = createContentHandler(admin,
+  request => getAdminAuth(adminApp).verifyIdToken(request.headers.authorization.slice(7)),
+  async (bucket, path) => {
+    signRequests.push({ bucket, path });
+    return `https://storage.googleapis.com/${bucket}/${path}`;
+  });
 const server = createServer(async (request, response) => {
   const chunks = [];
   for await (const chunk of request) chunks.push(chunk);
@@ -52,6 +60,24 @@ try {
   await setDoc(doc(owner.db, 'posts', 'public-post'), { userId: owner.uid, text: 'public', visibility: 'public', createdAt: serverTimestamp(), commentsCount: 0 });
   await setDoc(doc(owner.db, 'posts', 'private-post'), { userId: owner.uid, text: 'private', visibility: 'private', createdAt: serverTimestamp() });
   await setDoc(doc(owner.db, 'scheduledPosts', 'scheduled'), { userId: owner.uid, text: 'scheduled', visibility: 'public', scheduledAt: Timestamp.fromMillis(Date.now() + 600_000), publishedAt: null, createdAt: serverTimestamp() });
+  const legacyUrl = path => `https://firebasestorage.googleapis.com/v0/b/${legacyBucket}/o/${encodeURIComponent(path)}?alt=media`;
+  const postObject = `posts/${owner.uid}/legacy-object.bin`;
+  const commentObject = `comments/${owner.uid}/legacy-object.bin`;
+  const privatePost = admin.doc('posts/private-post');
+  const legacyPrivateComment = admin.doc('comments/legacy-private');
+  await privatePost.update({ attachments: [{ url: legacyUrl(postObject) }] });
+  await legacyPrivateComment.create({ postId: privatePost.id, userId: owner.uid, attachments: [{ url: legacyUrl(commentObject) }] });
+  const legacyMediaRequest = { action: 'legacy-media', postId: privatePost.id, source: legacyUrl(postObject) };
+  await content(null, legacyMediaRequest, 404);
+  await content(replyAuthor.token, legacyMediaRequest, 404);
+  await content(owner.token, { ...legacyMediaRequest, source: legacyUrl(postObject + 'other') }, 404);
+  await content(owner.token, { ...legacyMediaRequest, postId: 'public-post', commentId: legacyPrivateComment.id, source: legacyUrl(commentObject) }, 404);
+  assert.equal(signRequests.length, 0);
+  assert.equal((await content(owner.token, legacyMediaRequest)).url, `https://storage.googleapis.com/${legacyBucket}/${postObject}`);
+  await content(owner.token, { ...legacyMediaRequest, commentId: legacyPrivateComment.id, source: legacyUrl(commentObject) });
+  assert.deepEqual(signRequests, [{ bucket: legacyBucket, path: postObject }, { bucket: legacyBucket, path: commentObject }]);
+  await legacyPrivateComment.update({ deletedAt: FieldValue.serverTimestamp() });
+  await content(owner.token, { ...legacyMediaRequest, commentId: legacyPrivateComment.id, source: legacyUrl(commentObject) }, 404);
   if (process.env.FIREBASE_STORAGE_EMULATOR_HOST) {
     for (const collection of ['posts', 'comments']) {
       const path = `${collection}/${owner.uid}/legacy-object.bin`;

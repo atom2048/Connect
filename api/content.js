@@ -1,7 +1,8 @@
 import { FieldPath, Timestamp } from 'firebase-admin/firestore';
-import { adminDb } from './_firebase-admin.js';
+import { adminDb, signLegacyMedia } from './_firebase-admin.js';
 import { setApiHeaders, verifyFirebaseUser } from './_auth.js';
 import { serializeContent, visiblePost } from './_content-visibility.js';
+import { referencedLegacyObject } from './_legacy-storage-media.js';
 
 const validId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,160}$/.test(value);
 const COMMENT_FIELDS = ['postId', 'userId', 'text', 'mentions', 'attachments', 'imageURL', 'imageURLs',
@@ -48,7 +49,7 @@ async function visibleSnapshots(db, viewerId, snapshots, now) {
   return candidates.filter(snapshot => visiblePost(snapshot.data(), viewerId, friendIds, now));
 }
 
-export function createContentHandler(db, verifyUser) {
+export function createContentHandler(db, verifyUser, signMedia = signLegacyMedia) {
   return async function handler(req, res) {
     setApiHeaders(res, 'POST');
     if (req.method === 'OPTIONS') return res.status(204).end();
@@ -64,6 +65,22 @@ export function createContentHandler(db, verifyUser) {
     const posts = db.collection('posts');
     const now = Date.now();
     try {
+      if (action === 'legacy-media') {
+        const { postId, commentId, source } = input;
+        if (!validId(postId) || (commentId != null && !validId(commentId)) || typeof source !== 'string' || source.length > 4096) {
+          return res.status(422).json({ error: 'invalid_media_reference' });
+        }
+        const refs = [posts.doc(postId)];
+        if (commentId) refs.push(db.collection('comments').doc(commentId));
+        const [post, comment] = await db.getAll(...refs);
+        const [visible] = await visibleSnapshots(db, viewerId, [post], now);
+        const target = commentId ? comment?.data() : visible?.data();
+        const bucket = process.env.FIREBASE_STORAGE_BUCKET || process.env.VITE_FIREBASE_STORAGE_BUCKET;
+        const path = visible && target && !target.deletedAt && (!commentId || target.postId === postId)
+          ? referencedLegacyObject(target, bucket, source, commentId ? 'comments' : 'posts') : '';
+        if (!path) return res.status(404).json({ error: 'media_not_found' });
+        return res.status(200).json({ url: await signMedia(bucket, path) });
+      }
       if (action === 'posts-by-id') {
         if (!Array.isArray(input.ids) || input.ids.length > 100 || !input.ids.every(validId)) {
           return res.status(422).json({ error: 'invalid_post_ids' });

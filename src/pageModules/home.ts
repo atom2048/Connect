@@ -13,7 +13,7 @@ import {
   logout,
 } from '../auth.ts';
 import {
-  getUserProfile, getDisplayUserProfile, getDisplayUserProfilesByIds, prefetchPostVideoURL, prefetchPostMediaURL, getPostViewerStates, enrichCommentRecords, updateUserProfile, createUserProfile,
+  getUserProfile, getDisplayUserProfile, getDisplayUserProfilesByIds, prefetchPostVideoURL, prefetchPostMediaURL, resolveLegacyMediaURL, getPostViewerStates, enrichCommentRecords, updateUserProfile, createUserProfile,
   getFeedPosts, type ContentCursor, getUserPosts, getPostById, createPost, createPostThread, createQuotePost, createQuoteThread, getQuoteSource, toggleCommentRepost, updatePost, deletePost,
   toggleLike, hasLiked, getComments, getCommentsPage, addComment, deleteComment,
   searchUsers, getAllUsers,
@@ -4149,6 +4149,18 @@ export function appendSavedComment(list: HTMLElement, comment: CommentViewModel,
 
 function bindCommentMediaImages(container: HTMLElement) {
   const viewer = getState('user');
+  container.querySelectorAll<HTMLImageElement | HTMLAudioElement | HTMLAnchorElement>('[data-comment-legacy-media]').forEach(media => {
+    const comment = media.closest<HTMLElement>('.comment');
+    const source = media.dataset.commentLegacyMedia;
+    const id = comment?.dataset.commentId;
+    const postId = comment?.dataset.commentPostId;
+    if (!source || !id || !postId || media.dataset.commentMediaBound === 'true') return;
+    media.dataset.commentMediaBound = 'true';
+    void resolveLegacyMediaURL(postId, source, id).then(url => {
+      if (!media.isConnected) return;
+      media.setAttribute(media instanceof HTMLAnchorElement ? 'href' : 'src', url);
+    }).catch(() => { if (media instanceof HTMLImageElement) media.alt = t('画像を読み込めませんでした'); });
+  });
   container.querySelectorAll<HTMLImageElement>('img[data-comment-media]').forEach(image => {
     const url = image.dataset.commentMedia || '';
     if (image.dataset.commentMediaBound === 'true') return;

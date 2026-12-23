@@ -28,6 +28,7 @@ import { mergeLatestDisplayProfile } from './avatar.ts';
 import { type PostMediaKind } from './videoMedia.ts';
 import { mediaEndpoint, uploadPostMediaFile, uploadProfileImageWithToken } from './mediaUpload.ts';
 import { resolvePostMediaURLFromProjection } from './postMediaLookup.ts';
+import { isLegacyFirebaseMediaURL } from './videoMedia.ts';
 
 type FirestoreWriteValue =
   | string
@@ -1359,7 +1360,7 @@ function canViewPost(post: (Pick<PostRecord, 'scheduledAt' | 'visibility' | 'use
 }
 export type ContentCursor = { id: string; seconds: number; nanoseconds: number };
 
-async function readContent(input: Record<string, unknown>): Promise<{ posts?: unknown[]; comments?: unknown[]; cursor?: ContentCursor | null }> {
+async function readContent(input: Record<string, unknown>): Promise<{ posts?: unknown[]; comments?: unknown[]; cursor?: ContentCursor | null; url?: string }> {
   const user = auth.currentUser;
   const headers = new Headers({ 'Content-Type': 'application/json' });
   if (user) headers.set('Authorization', `Bearer ${await user.getIdToken()}`);
@@ -1370,6 +1371,15 @@ async function readContent(input: Record<string, unknown>): Promise<{ posts?: un
     throw error;
   }
   return response.json();
+}
+
+export async function resolveLegacyMediaURL(postId: string, source: string, commentId?: string): Promise<string> {
+  const viewerId = auth.currentUser?.uid;
+  const { url } = await readContent({ action: 'legacy-media', postId, commentId, source });
+  if (!url || auth.currentUser?.uid !== viewerId || new URL(url).origin !== 'https://storage.googleapis.com') {
+    throw new Error('legacy_media_unavailable');
+  }
+  return url;
 }
 
 export async function getPostsByIds(postIds: string[], _viewerId = '', _friendIds: string[] = [], _enforceVisibility = false): Promise<PostRecord[]> {
@@ -1774,10 +1784,13 @@ function lookupPostMedia(postId: string): Promise<PostMediaLookup> {
 
 export function prefetchPostMediaURL(postId: string, sourceURL: string, kind: PostMediaKind, index = 0): Promise<string> {
   if (!sourceURL) return Promise.reject(new Error('post_media_url_missing'));
-  const key = `${postId}\u0000${kind}\u0000${index}\u0000${sourceURL}`;
+  const key = `${auth.currentUser?.uid || ''}\u0000${postId}\u0000${kind}\u0000${index}\u0000${sourceURL}`;
   const existing = postMediaURLRequests.get(key);
   if (existing) return existing;
-  const request = resolvePostMediaURLFromProjection(postId, sourceURL, kind, index, () => lookupPostMedia(postId));
+  const projected = resolvePostMediaURLFromProjection(postId, sourceURL, kind, index, () => lookupPostMedia(postId));
+  const request = isLegacyFirebaseMediaURL(sourceURL, 'posts')
+    ? projected.catch(() => sourceURL).then(url => url === sourceURL ? resolveLegacyMediaURL(postId, sourceURL) : url)
+    : projected;
   postMediaURLRequests.set(key, request);
   // De-duplicate concurrent lookups only. Migrated media URLs carry short-
   // lived Worker tickets, so retaining a fulfilled response would pin an
@@ -1790,7 +1803,10 @@ export function prefetchPostMediaURL(postId: string, sourceURL: string, kind: Po
   return request;
 }
 
-export function prefetchPostVideoURL(postId: string, sourceURL: string): Promise<string> {
+export function prefetchPostVideoURL(postId: string, sourceURL: string, commentId?: string): Promise<string> {
+  if (commentId) {
+    return isLegacyFirebaseMediaURL(sourceURL, 'comments') ? resolveLegacyMediaURL(postId, sourceURL, commentId) : Promise.resolve(sourceURL);
+  }
   return prefetchPostMediaURL(postId, sourceURL, 'video', 0);
 }
 

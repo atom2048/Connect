@@ -4,6 +4,7 @@ import { getPostContentKind } from './contentKinds.ts';
 import { t } from './i18n.ts';
 import { attachmentDisplayURL, formatFileSize } from './attachments.ts';
 import { resolveAvatarURL } from './avatar.ts';
+import { isLegacyFirebaseMediaURL } from './videoMedia.ts';
 import type { Attachment, Comment, Notification, Post, TimestampLike, UserProfile } from './types/domain.ts';
 
 interface ExpandablePostTextOptions {
@@ -448,23 +449,28 @@ export function renderComment(comment: RenderComment, author: Partial<UserProfil
       ];
   const attachmentHtml = attachments.map((attachment) => {
     const url = escapeHtml(attachment.url);
-    const previewUrl = escapeHtml(attachment.thumbnailUrl || attachment.previewUrl || attachment.url);
+    const previewSource = attachment.thumbnailUrl || attachment.previewUrl || attachment.url;
+    const previewUrl = escapeHtml(previewSource);
     const playableUrl = escapeHtml(attachment.previewUrl || attachment.url);
     const name = escapeHtml(attachment.name || 'ファイル');
     if (attachment.kind === 'image' && attachment.storagePath?.startsWith('comment-media/')) {
       return `<div class="comment-image"><img data-comment-media="${url}" alt="${name}" decoding="async"></div>`;
     }
+    if (attachment.kind === 'image' && isLegacyFirebaseMediaURL(previewSource, 'comments')) {
+      return `<div class="comment-image"><img data-comment-legacy-media="${previewUrl}" alt="${name}" decoding="async"></div>`;
+    }
     if (attachment.kind === 'image') return `<div class="comment-image"><img src="${previewUrl}" alt="${name}" loading="lazy" decoding="async" onerror="this.parentElement.style.display='none'"></div>`;
-    if (attachment.kind === 'video') return `<div class="comment-video comment-video-lazy"><button type="button" class="media-play-overlay" data-action="load-video" data-video-src="${playableUrl}" aria-label="${t('動画を再生')}">▶</button><video data-src="${playableUrl}" controls preload="none" playsinline></video></div>`;
-    if (attachment.kind === 'audio') return `<div class="comment-audio"><audio src="${url}" controls preload="none"></audio></div>`;
+    if (attachment.kind === 'video') return `<div class="comment-video comment-video-lazy" data-post-id="${escapeHtml(comment.postId || '')}"><button type="button" class="media-play-overlay" data-action="load-video" data-video-src="${playableUrl}" aria-label="${t('動画を再生')}">▶</button><video data-src="${playableUrl}" controls preload="none" playsinline></video></div>`;
+    const legacy = isLegacyFirebaseMediaURL(attachment.url, 'comments');
+    if (attachment.kind === 'audio') return `<div class="comment-audio"><audio ${legacy ? 'data-comment-legacy-media' : 'src'}="${url}" controls preload="none"></audio></div>`;
     const size = attachment.size ? ` <span class="comment-file-size">${escapeHtml(formatFileSize(attachment.size))}</span>` : '';
-    return `<div class="comment-file"><a href="${url}" target="_blank" rel="noopener noreferrer" class="comment-file-link">＋ ${name}${size}</a></div>`;
+    return `<div class="comment-file"><a ${legacy ? 'data-comment-legacy-media' : 'href'}="${url}" target="_blank" rel="noopener noreferrer" class="comment-file-link">＋ ${name}${size}</a></div>`;
   }).join('');
   const likeCount = comment.likesCount || 0;
   const likeBtnClass = liked ? 'comment-like-btn liked' : 'comment-like-btn';
 
   return `
-    <div class="comment ${indent}" data-comment-id="${comment.id || ''}" data-comment-user-id="${escapeHtml(comment.userId || '')}" data-comment-text="${escapeHtml(comment.text || '')}">
+    <div class="comment ${indent}" data-comment-id="${escapeHtml(comment.id || '')}" data-comment-post-id="${escapeHtml(comment.postId || '')}" data-comment-user-id="${escapeHtml(comment.userId || '')}" data-comment-text="${escapeHtml(comment.text || '')}">
       <a href="#/profile/${comment.userId}" class="comment-author" data-navigate data-profile-hover-uid="${escapeHtml(comment.userId || '')}">
         ${createAvatarHTML(fallbackAuthor, 32)}
       </a>

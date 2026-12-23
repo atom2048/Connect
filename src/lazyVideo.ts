@@ -6,7 +6,7 @@ export type LazyVideoError = {
 };
 
 export type LazyVideoLoaderOptions = {
-  resolveURL: (postId: string, sourceURL: string) => Promise<string>;
+  resolveURL: (postId: string, sourceURL: string, commentId?: string) => Promise<string>;
   bindVideoLongPress?: (video: HTMLVideoElement) => void;
   onVideoError?: (error: LazyVideoError) => void;
   onSourceError?: (error: LazyVideoError) => void;
@@ -30,6 +30,7 @@ export function bindLazyVideoLoader(root: Document, options: LazyVideoLoaderOpti
     const video = player?.querySelector<HTMLVideoElement>('video[data-src]');
     const sourceURL = button.dataset.videoSrc || video?.dataset.src || '';
     const postId = button.dataset.postId || player?.dataset.postId || video?.dataset.postId || '';
+    const commentId = player?.closest<HTMLElement>('.comment[data-comment-id]')?.dataset.commentId;
     if (!video || !sourceURL) return;
     button.dataset.videoLoading = 'true';
     button.disabled = true;
@@ -45,7 +46,7 @@ export function bindLazyVideoLoader(root: Document, options: LazyVideoLoaderOpti
       };
       let source = '';
       try {
-        source = video.dataset.resolvedSrc || await options.resolveURL(postId, sourceURL);
+        source = video.dataset.resolvedSrc || await options.resolveURL(postId, sourceURL, commentId);
         if (!video.isConnected) return;
         const resolvedSrc = new URL(source, window.location.origin).href;
         if (video.src !== resolvedSrc || video.dataset.mediaFailed === 'true') {

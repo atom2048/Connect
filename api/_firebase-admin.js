@@ -1,5 +1,6 @@
 import { applicationDefault, cert, getApps, initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
+import { getStorage } from 'firebase-admin/storage';
 
 function serviceAccountCredential() {
   const rawJson = process.env.FIREBASE_SERVICE_ACCOUNT_JSON || '';
@@ -18,3 +19,10 @@ const adminApp = getApps()[0] || initializeApp({
 });
 
 export const adminDb = getFirestore(adminApp);
+
+export async function signLegacyMedia(bucket, path) {
+  const [url] = await getStorage(adminApp).bucket(bucket).file(path).getSignedUrl({
+    version: 'v4', action: 'read', expires: Date.now() + 2 * 60_000,
+  });
+  return url;
+}

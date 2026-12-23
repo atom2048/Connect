@@ -352,8 +352,8 @@ export async function addPostMediaTickets(env: Env, post: Record<string, unknown
   return { ...post, media: signedMedia };
 }
 
-async function firebasePostComments(request: Request, env: Env, postId: string) {
-  if (!env.FIREBASE_PROJECT_ID) return null;
+async function firebasePostComments(request: Request, env: Env, postId: string, viewerId: string | null) {
+  if (!env.FIREBASE_PROJECT_ID || !requireDb(env)) return null;
   const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(env.FIREBASE_PROJECT_ID)}/databases/(default)/documents:runQuery`;
   const headers = new Headers({ 'Content-Type': 'application/json' });
   const bearer = request.headers.get('authorization');
@@ -369,7 +369,7 @@ async function firebasePostComments(request: Request, env: Env, postId: string) 
     }) });
     if (!response.ok) return null;
     const rows = await response.json<Array<{ document?: { name?: string; fields?: Record<string, Record<string, unknown>> } }>>();
-    return rows.flatMap(row => {
+    const comments = rows.flatMap(row => {
       if (!row.document) return [];
       const comment = firestoreRecord(row.document);
       if (comment.postId !== postId || comment.deletedAt) return [];
@@ -379,6 +379,15 @@ async function firebasePostComments(request: Request, env: Env, postId: string) 
         media: Array.isArray(comment.attachments) ? comment.attachments : [],
       }];
     });
+    if (!viewerId || !comments.length) return comments;
+    const authorIds = Array.from(new Set(comments.map(comment => comment.authorId)));
+    const blocked = await env.DB.prepare(`SELECT CASE WHEN blocker_id=? THEN blocked_id ELSE blocker_id END AS author_id
+      FROM blocks WHERE (blocker_id=? AND blocked_id IN (SELECT value FROM json_each(?)))
+      OR (blocked_id=? AND blocker_id IN (SELECT value FROM json_each(?)))`)
+      .bind(viewerId, viewerId, JSON.stringify(authorIds), viewerId, JSON.stringify(authorIds))
+      .all<{ author_id: string }>();
+    const blockedAuthors = new Set(blocked.results.map(row => row.author_id));
+    return comments.filter(comment => !blockedAuthors.has(comment.authorId));
   } catch { return null; }
 }
 
@@ -407,7 +416,7 @@ async function postDetail(request: Request, env: Env, postId: string): Promise<R
     .first<{ source_backend: string }>();
   if (origin?.source_backend === 'firestore') {
     const [comments, withMedia] = await Promise.all([
-      firebasePostComments(request, env, postId),
+      firebasePostComments(request, env, postId, viewer?.id ?? null),
       addPostMediaTickets(env, post, viewer?.id ?? null),
     ]);
     if (!comments) return error('comments_source_unavailable', 503, ctx.reads);
