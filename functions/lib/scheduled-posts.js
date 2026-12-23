@@ -12,6 +12,16 @@ export function scheduledPostTaskTime(dueAt, now) {
   return Math.min(dueAt, wakeup);
 }
 
+async function canQuoteWithoutBlock(transaction, db, authorId, sourceAuthorIds) {
+  const ids = new Set(sourceAuthorIds.filter(id => id && id !== authorId));
+  const blocks = db.collection('userBlocks');
+  const pairs = [...ids].flatMap(id => [[authorId, id], [id, authorId]]);
+  if (!pairs.length) return true;
+  const entries = await transaction.getAll(...pairs.map(([left, right]) => blocks.doc(`${left}_${right}`)));
+  return entries.every((entry, index) => !entry.exists
+    || entry.get('blockerId') !== pairs[index][0] || entry.get('blockedId') !== pairs[index][1]);
+}
+
 export async function publishScheduledPost(db, Timestamp, { id, ref }, { expectedDueAt, clock = Date.now } = {}) {
   return db.runTransaction(async transaction => {
     const current = (await transaction.get(ref)).data();
@@ -28,7 +38,8 @@ export async function publishScheduledPost(db, Timestamp, { id, ref }, { expecte
       const validId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,160}$/.test(value);
       const source = validId(postId) ? (await transaction.get(db.collection('posts').doc(postId))).data() : null;
       const comment = source && validId(commentId) ? (await transaction.get(db.collection('comments').doc(commentId))).data() : null;
-      quoteUnavailableAtPublication = !isQuoteSourceAvailable(source, comment, postId, commentId, publishedAt);
+      quoteUnavailableAtPublication = !isQuoteSourceAvailable(source, comment, postId, commentId, publishedAt)
+        || !await canQuoteWithoutBlock(transaction, db, current.userId, [source?.userId, comment?.userId]);
     }
     transaction.create(db.collection('posts').doc(id), {
       ...current, publishedAt: Timestamp.fromMillis(publishedAt), quoteUnavailableAtPublication,

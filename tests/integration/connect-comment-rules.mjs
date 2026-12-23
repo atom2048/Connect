@@ -10,7 +10,7 @@ import { publishScheduledPost, publishScheduledPosts, scheduledPostTaskTime } fr
 import { initializeApp, deleteApp } from 'firebase/app';
 import { connectStorageEmulator, getStorage, ref as storageRef, uploadBytes, getMetadata } from 'firebase/storage';
 import { connectAuthEmulator, getAuth, signInAnonymously } from 'firebase/auth';
-import { collection, connectFirestoreEmulator, doc, getDoc, getDocs, getFirestore, serverTimestamp, setDoc, updateDoc, Timestamp, where, query, writeBatch } from 'firebase/firestore';
+import { collection, connectFirestoreEmulator, deleteDoc, doc, getDoc, getDocs, getFirestore, serverTimestamp, setDoc, updateDoc, Timestamp, where, query, writeBatch } from 'firebase/firestore';
 
 const projectId = 'demo-connect-ux';
 const createClient = async name => {
@@ -27,15 +27,8 @@ const createClient = async name => {
 const adminApp = initializeAdminApp({ projectId });
 const admin = getAdminFirestore(adminApp);
 const { createContentHandler } = await import('../../api/content.js');
-const legacyBucket = projectId + '.appspot.com';
-process.env.FIREBASE_STORAGE_BUCKET = legacyBucket;
-const signRequests = [];
 const handleContent = createContentHandler(admin,
-  request => getAdminAuth(adminApp).verifyIdToken(request.headers.authorization.slice(7)),
-  async (bucket, path) => {
-    signRequests.push({ bucket, path });
-    return `https://storage.googleapis.com/${bucket}/${path}`;
-  });
+  request => getAdminAuth(adminApp).verifyIdToken(request.headers.authorization.slice(7)));
 const server = createServer(async (request, response) => {
   const chunks = [];
   for await (const chunk of request) chunks.push(chunk);
@@ -60,30 +53,12 @@ try {
   await setDoc(doc(owner.db, 'posts', 'public-post'), { userId: owner.uid, text: 'public', visibility: 'public', createdAt: serverTimestamp(), commentsCount: 0 });
   await setDoc(doc(owner.db, 'posts', 'private-post'), { userId: owner.uid, text: 'private', visibility: 'private', createdAt: serverTimestamp() });
   await setDoc(doc(owner.db, 'scheduledPosts', 'scheduled'), { userId: owner.uid, text: 'scheduled', visibility: 'public', scheduledAt: Timestamp.fromMillis(Date.now() + 600_000), publishedAt: null, createdAt: serverTimestamp() });
-  const legacyUrl = path => `https://firebasestorage.googleapis.com/v0/b/${legacyBucket}/o/${encodeURIComponent(path)}?alt=media`;
-  const postObject = `posts/${owner.uid}/legacy-object.bin`;
-  const commentObject = `comments/${owner.uid}/legacy-object.bin`;
-  const privatePost = admin.doc('posts/private-post');
-  const legacyPrivateComment = admin.doc('comments/legacy-private');
-  await privatePost.update({ attachments: [{ url: legacyUrl(postObject) }] });
-  await legacyPrivateComment.create({ postId: privatePost.id, userId: owner.uid, attachments: [{ url: legacyUrl(commentObject) }] });
-  const legacyMediaRequest = { action: 'legacy-media', postId: privatePost.id, source: legacyUrl(postObject) };
-  await content(null, legacyMediaRequest, 404);
-  await content(replyAuthor.token, legacyMediaRequest, 404);
-  await content(owner.token, { ...legacyMediaRequest, source: legacyUrl(postObject + 'other') }, 404);
-  await content(owner.token, { ...legacyMediaRequest, postId: 'public-post', commentId: legacyPrivateComment.id, source: legacyUrl(commentObject) }, 404);
-  assert.equal(signRequests.length, 0);
-  assert.equal((await content(owner.token, legacyMediaRequest)).url, `https://storage.googleapis.com/${legacyBucket}/${postObject}`);
-  await content(owner.token, { ...legacyMediaRequest, commentId: legacyPrivateComment.id, source: legacyUrl(commentObject) });
-  assert.deepEqual(signRequests, [{ bucket: legacyBucket, path: postObject }, { bucket: legacyBucket, path: commentObject }]);
-  await legacyPrivateComment.update({ deletedAt: FieldValue.serverTimestamp() });
-  await content(owner.token, { ...legacyMediaRequest, commentId: legacyPrivateComment.id, source: legacyUrl(commentObject) }, 404);
   if (process.env.FIREBASE_STORAGE_EMULATOR_HOST) {
     for (const collection of ['posts', 'comments']) {
       const path = `${collection}/${owner.uid}/legacy-object.bin`;
       const ownerRef = storageRef(owner.storage, path);
-      await uploadBytes(ownerRef, new Uint8Array([1, 2, 3]), { contentType: 'image/png' });
-      assert.equal((await getMetadata(ownerRef)).size, 3);
+      await assert.rejects(uploadBytes(ownerRef, new Uint8Array([1, 2, 3]), { contentType: 'image/png' }), { code: 'storage/unauthorized' });
+      await assert.rejects(getMetadata(ownerRef), { code: 'storage/unauthorized' });
       await assert.rejects(getMetadata(storageRef(replyAuthor.storage, path)), { code: 'storage/unauthorized' });
     }
   }
@@ -142,6 +117,12 @@ try {
   assert.ok(authenticatedFeed.posts.every(item => item.id !== 'private-post'));
   const friendLookup = await content(replyAuthor.token, { action: 'posts-by-id', ids: ['private-post', 'public-post'] });
   assert.deepEqual(friendLookup.posts.map(item => item.id), ['public-post']);
+  const block = doc(owner.db, 'userBlocks', `${owner.uid}_${replyAuthor.uid}`);
+  await setDoc(block, { blockerId: owner.uid, blockedId: replyAuthor.uid, createdAt: serverTimestamp() });
+  await assert.rejects(getDoc(doc(replyAuthor.db, 'posts', 'public-post')), { code: 'permission-denied' });
+  const blockedLookup = await content(replyAuthor.token, { action: 'posts-by-id', ids: ['public-post', 'friends-post'] });
+  assert.deepEqual(blockedLookup.posts, []);
+  await deleteDoc(block);
   const ownerLookup = await content(owner.token, { action: 'profile-comments', authorId: owner.uid });
   assert.ok(ownerLookup.comments.some(item => item.id === privateComment));
   const friendProfile = await content(replyAuthor.token, { action: 'profile-comments', authorId: owner.uid });
@@ -202,6 +183,15 @@ try {
   assert.ok(published.publishedAt.toMillis() >= published.scheduledAt.toMillis());
   assert.equal((await admin.doc('scheduledPosts/quote-1').get()).exists, false);
   assert.equal((await admin.doc('posts/scheduled').get()).exists, false);
+  await updateDoc(doc(owner.db, 'posts', 'public-post'), { visibility: 'public' });
+  await setDoc(block, { blockerId: owner.uid, blockedId: replyAuthor.uid, createdAt: serverTimestamp() });
+  const blockedReservation = admin.doc('scheduledPosts/blocked-quote');
+  await blockedReservation.set({
+    userId: replyAuthor.uid, text: 'blocked quote', visibility: 'public', quotedPostId: 'public-post',
+    scheduledAt: AdminTimestamp.fromMillis(Date.now() - 1), createdAt: AdminTimestamp.now(), publishedAt: null,
+  });
+  assert.equal((await publishScheduledPost(admin, AdminTimestamp, { id: blockedReservation.id, ref: blockedReservation })).status, 'published');
+  assert.equal((await admin.doc(`posts/${blockedReservation.id}`).get()).get('quoteUnavailableAtPublication'), true);
   console.log(JSON.stringify({ firestoreEmulatorBatchCommitMs: writeMs }));
   console.log('Firestore integration passed: text, image, nested media, permissions, REST relay idempotence, rescheduling and quote publication');
 } finally {

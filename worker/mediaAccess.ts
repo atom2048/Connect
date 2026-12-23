@@ -3,6 +3,10 @@ const signingContext = encoder.encode('connect-media-url-signing-key-v1');
 const ticketVersion = 'v1';
 const maxTicketLifetimeSeconds = 10 * 60;
 
+function isMediaTicketKey(key: string): boolean {
+  return ['migration/', 'posts/', 'mapped-legacy/'].some(prefix => key.startsWith(prefix));
+}
+
 export type MediaAccessGrant = {
   key: string;
   postId: string;
@@ -34,9 +38,10 @@ async function signingKey(secret: string, usages: KeyUsage[]): Promise<CryptoKey
   return crypto.subtle.importKey('raw', derivedBytes, { name: 'HMAC', hash: 'SHA-256' }, false, usages);
 }
 
-export async function createMediaAccessTicket(secret: string, grant: Omit<MediaAccessGrant, 'expiresAt'>, now = Date.now()): Promise<string> {
-  if (!secret || (!grant.key.startsWith('migration/') && !grant.key.startsWith('posts/')) || !grant.postId) throw new Error('media_ticket_unavailable');
-  const payload: MediaAccessGrant = { ...grant, expiresAt: Math.floor(now / 1000) + maxTicketLifetimeSeconds };
+export async function createMediaAccessTicket(secret: string, grant: Omit<MediaAccessGrant, 'expiresAt'>, now = Date.now(), lifetime = maxTicketLifetimeSeconds): Promise<string> {
+  if (!secret || !isMediaTicketKey(grant.key) || !grant.postId || !Number.isInteger(lifetime)
+    || lifetime <= 0 || lifetime > maxTicketLifetimeSeconds) throw new Error('media_ticket_unavailable');
+  const payload: MediaAccessGrant = { ...grant, expiresAt: Math.floor(now / 1000) + lifetime };
   const encodedPayload = encodeBase64Url(encoder.encode(JSON.stringify(payload)));
   const signedValue = `${ticketVersion}.${encodedPayload}`;
   const key = await signingKey(secret, ['sign']);
@@ -45,7 +50,7 @@ export async function createMediaAccessTicket(secret: string, grant: Omit<MediaA
 }
 
 export async function verifyMediaAccessTicket(secret: string, ticket: string, expectedKey: string, now = Date.now()): Promise<MediaAccessGrant | null> {
-  if (!secret || (!expectedKey.startsWith('migration/') && !expectedKey.startsWith('posts/'))) return null;
+  if (!secret || !isMediaTicketKey(expectedKey)) return null;
   const match = ticket.match(/^v1\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)$/);
   if (!match) return null;
   const [, encodedPayload, encodedSignature] = match;

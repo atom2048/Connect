@@ -29,7 +29,7 @@ export async function canReadD1CommentMedia(db: D1Database, viewerId: string | n
   const visibility = visibilityPredicate(viewerId);
   const blocks = commentAuthorPredicate(viewerId);
   return Boolean(await db.prepare(`SELECT c.id FROM comments c JOIN posts p ON p.id=c.post_id
-    WHERE c.id=? AND c.post_id=? AND c.author_id=? AND c.deleted_at IS NULL AND p.source_backend='d1' AND ${visibility.sql} ${blocks.sql}
+    WHERE c.id=? AND c.post_id=? AND c.author_id=? AND c.deleted_at IS NULL AND p.content_source='local' AND ${visibility.sql} ${blocks.sql}
     AND EXISTS (SELECT 1 FROM json_each(c.media_json) item WHERE json_extract(item.value, '$.key')=?)`)
     .bind(scope.commentId, scope.postId, scope.ownerId, ...visibility.bindings, ...blocks.bindings, key).first());
 }
@@ -52,7 +52,8 @@ export async function readCommentImages(bucket: R2Bucket | undefined, keys: stri
 
 export async function getD1CommentPost(ctx: QueryContext, viewerId: string, postId: string) {
   const visibility = visibilityPredicate(viewerId);
-  return ctx.db.prepare(`SELECT p.id, p.source_backend AS backend FROM posts p WHERE p.id=? AND ${visibility.sql}`)
+  return ctx.db.prepare(`SELECT p.id, CASE WHEN p.content_source='local' THEN 'd1' ELSE 'firestore' END AS backend
+    FROM posts p WHERE p.id=? AND ${visibility.sql}`)
     .bind(postId, ...visibility.bindings).first<{ id: string; backend: 'd1' | 'firestore' }>();
 }
 

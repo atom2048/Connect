@@ -215,8 +215,8 @@ const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
   await allowed('comment delete', () => deleteDoc(doc(clientDb, 'comments', commentId)));
   checkpoint('post-comment-rules-ready');
 
-  await allowed('Phase A conversation read', () => getDoc(doc(clientDb, 'conversations', conversationId)));
-  await allowed('Phase A message read', () => getDoc(doc(clientDb, 'conversations', conversationId, 'messages', 'legacy-message')));
+  await denied('legacy conversation read denied', () => getDoc(doc(clientDb, 'conversations', conversationId)));
+  await denied('legacy message read denied', () => getDoc(doc(clientDb, 'conversations', conversationId, 'messages', 'legacy-message')));
   await denied('Phase A conversation create denied', () => setDoc(doc(clientDb, 'conversations', `new-${uid}`), { participantIds: [uid] }));
   await denied('Phase A message create denied', () => setDoc(doc(clientDb, 'conversations', conversationId, 'messages', 'new-message'), { senderId: uid, text: 'blocked' }));
   await denied('Phase A message update denied', () => updateDoc(doc(clientDb, 'conversations', conversationId, 'messages', 'legacy-message'), { readBy: [uid] }));
@@ -245,21 +245,15 @@ const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
   await denied('postSearchIndex client delete denied', () => deleteDoc(doc(clientDb, 'postSearchIndex', postId)));
   checkpoint('search-index-rules-ready');
 
-  await allowed('Phase A DM attachment read', async () => {
-    const bytes = await getBytes(ref(clientStorage, dmObjectPath));
-    if (Buffer.from(bytes).toString('utf8') !== 'legacy attachment') throw new Error('unexpected DM fixture bytes');
-  });
-  await allowed('Phase A DM attachment list', async () => {
-    const listing = await listAll(ref(clientStorage, `dm/${uid}`));
-    if (!listing.items.some(item => item.fullPath === dmObjectPath)) throw new Error('DM fixture not listed');
-  });
+  await denied('legacy DM attachment read denied', () => getBytes(ref(clientStorage, dmObjectPath)));
+  await denied('legacy DM attachment list denied', () => listAll(ref(clientStorage, `dm/${uid}`)));
   await denied('Phase A DM attachment create denied', () => uploadBytes(ref(clientStorage, `dm/${uid}/new.txt`), new TextEncoder().encode('blocked'), { contentType: 'text/plain' }));
   await denied('Phase A DM attachment update denied', () => uploadBytes(ref(clientStorage, dmObjectPath), new TextEncoder().encode('blocked'), { contentType: 'text/plain' }));
   checkpoint('dm-storage-rules-ready');
 
-  await allowed('post attachment write', () => uploadBytes(ref(clientStorage, postObjectPath), png, { contentType: 'image/png' }));
-  await allowed('profile attachment write', () => uploadBytes(ref(clientStorage, profileObjectPath), png, { contentType: 'image/png' }));
-  await allowed('comment attachment write', () => uploadBytes(ref(clientStorage, commentObjectPath), png, { contentType: 'image/png' }));
+  await denied('legacy post attachment write denied', () => uploadBytes(ref(clientStorage, postObjectPath), png, { contentType: 'image/png' }));
+  await denied('legacy profile attachment write denied', () => uploadBytes(ref(clientStorage, profileObjectPath), png, { contentType: 'image/png' }));
+  await denied('legacy comment attachment write denied', () => uploadBytes(ref(clientStorage, commentObjectPath), png, { contentType: 'image/png' }));
   checkpoint('ordinary-storage-rules-ready');
 
   checkpoint('before-final-post-delete');

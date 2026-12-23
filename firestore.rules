@@ -198,9 +198,33 @@ service cloud.firestore {
       return post.get('quotedPost', null) == null && post.get('quotedPostSnapshot', null) == null;
     }
 
+    function hasBlock(blockerId, blockedId) {
+      let blockPath = /databases/$(database)/documents/userBlocks/$(blockerId + '_' + blockedId);
+      return exists(blockPath)
+        && get(blockPath).data.blockerId == blockerId && get(blockPath).data.blockedId == blockedId;
+    }
+
+    function isBlockedFrom(userId) {
+      return isAuth() && request.auth.uid != userId
+        && (hasBlock(request.auth.uid, userId) || hasBlock(userId, request.auth.uid));
+    }
+
+    match /userBlocks/{blockId} {
+      allow get, list: if isAuth()
+        && (resource.data.blockerId == request.auth.uid || resource.data.blockedId == request.auth.uid);
+      allow create: if isAuth()
+        && request.resource.data.blockerId == request.auth.uid
+        && request.resource.data.blockedId is string && request.resource.data.blockedId != request.auth.uid
+        && request.resource.data.keys().hasOnly(['blockerId', 'blockedId', 'createdAt', 'updatedAt'])
+        && blockId == request.auth.uid + '_' + request.resource.data.blockedId;
+      allow update: if false;
+      allow delete: if isAuth() && resource.data.blockerId == request.auth.uid;
+    }
+
     function canViewPostData(post) {
       return post != null && post.get('deletedAt', null) == null
         && post.get('moderationStatus', '') != 'removed'
+        && !isBlockedFrom(post.userId)
         && (isOwner(post.userId) || (
           (!('publishedAt' in post) || post.publishedAt != null)
           && (post.get('scheduledAt', null) == null || post.scheduledAt <= request.time)
@@ -423,9 +447,7 @@ service cloud.firestore {
 
     // Conversations collection
     match /conversations/{convId} {
-      // Phase A: preserve the existing authenticated read predicate for
-      // historical best-effort reads, while stopping every new mutation.
-      allow read: if isAuth();
+      allow read: if false;
       allow create, update: if false;
       allow delete: if false;
     }
@@ -433,9 +455,7 @@ service cloud.firestore {
     // Messages subcollection
     // update: any auth user can mark messages as read (add readBy)
     match /conversations/{convId}/messages/{msgId} {
-      // Phase A historical read only. The previous read predicate is kept
-      // exactly; create/update/delete are disabled immediately.
-      allow read: if isAuth();
+      allow read: if false;
       allow create, update: if false;
       allow delete: if false;
     }

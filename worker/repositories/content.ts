@@ -16,8 +16,8 @@ export async function createPostRecord(ctx: QueryContext, input: {
   await run(ctx, `INSERT INTO posts(
       id, author_id, body, visibility, media_json, hashtags_json, mentions_json,
       reply_to_post_id, thread_root_id, quoted_post_id, counts_json, created_at, updated_at,
-      content_version, access_version, media_version, structure_version
-    ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, 1, 1)`, [
+      content_version, access_version, media_version, structure_version, content_source
+    ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, 1, 1, 'local')`, [
     postId, input.authorId, input.body, input.visibility, JSON.stringify(input.media), JSON.stringify(input.hashtags),
     JSON.stringify(input.mentions), input.replyToPostId || null, threadRootId, input.quotedPostId || null,
     JSON.stringify({ likes: 0, comments: 0, shares: 0 }), stamp, stamp,
@@ -45,8 +45,8 @@ export async function createCommentRecord(ctx: QueryContext, input: {
   const parentBlock = commentAuthorPredicate(input.authorId, 'parent');
   const stamp = now();
   const rows = await ctx.db.prepare(`INSERT INTO comments(id, post_id, author_id, body, parent_comment_id,
-      created_at, updated_at, media_json, content_version, access_version, media_version, structure_version)
-    SELECT ?, p.id, ?, ?, ?, ?, ?, ?, 1, 1, 1, 1 FROM posts p WHERE p.id=? AND p.source_backend='d1' AND ${visibility.sql}
+      created_at, updated_at, media_json, content_version, access_version, media_version, structure_version, content_source)
+    SELECT ?, p.id, ?, ?, ?, ?, ?, ?, 1, 1, 1, 1, 'local' FROM posts p WHERE p.id=? AND p.content_source='local' AND ${visibility.sql}
       AND (? IS NULL OR EXISTS (SELECT 1 FROM comments parent WHERE parent.id=? AND parent.post_id=p.id
         AND parent.deleted_at IS NULL ${parentBlock.sql}))
     ON CONFLICT(id) DO NOTHING
@@ -155,9 +155,9 @@ export async function updatePostAiConsent(ctx: QueryContext, postId: string, aut
 }
 
 export async function upsertImportedPost(ctx: QueryContext, values: unknown[], firestoreUpdateTime: string | null = null): Promise<void> {
-  await run(ctx, `INSERT INTO posts(id, author_id, body, visibility, media_json, hashtags_json, mentions_json, reply_to_post_id, thread_root_id, quoted_post_id, poll_json, counts_json, created_at, updated_at, deleted_at, firestore_update_time, source_backend) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'firestore')
+  await run(ctx, `INSERT INTO posts(id, author_id, body, visibility, media_json, hashtags_json, mentions_json, reply_to_post_id, thread_root_id, quoted_post_id, poll_json, counts_json, created_at, updated_at, deleted_at, firestore_update_time, content_source) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'firestore')
     ON CONFLICT(id) DO UPDATE SET author_id=excluded.author_id, body=excluded.body, visibility=excluded.visibility, media_json=excluded.media_json, hashtags_json=excluded.hashtags_json, mentions_json=excluded.mentions_json, reply_to_post_id=excluded.reply_to_post_id, thread_root_id=excluded.thread_root_id, quoted_post_id=excluded.quoted_post_id, updated_at=excluded.updated_at, deleted_at=excluded.deleted_at,
-      source_backend='firestore',
+      content_source='firestore',
       firestore_update_time=COALESCE(excluded.firestore_update_time,posts.firestore_update_time),
       content_version=posts.content_version + CASE WHEN posts.body IS NOT excluded.body THEN 1 ELSE 0 END,
       access_version=posts.access_version + CASE WHEN posts.visibility IS NOT excluded.visibility OR posts.deleted_at IS NOT excluded.deleted_at THEN 1 ELSE 0 END,

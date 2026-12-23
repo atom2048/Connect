@@ -1,10 +1,41 @@
 import type { Env } from './types';
 
+const LEGACY_CONTENT_MEDIA_FIELDS = ['imageURL', 'imageURLs', 'videoURL', 'audioURL', 'fileURL'];
+const LEGACY_ATTACHMENT_URL_FIELDS = ['url', 'thumbnailUrl', 'previewUrl', 'originalUrl'];
+
+function legacyObject(value: unknown, projectId: string): string {
+  if (typeof value !== 'string' || value.length > 4096) return '';
+  try {
+    const url = new URL(value);
+    if (url.origin !== 'https://firebasestorage.googleapis.com') return '';
+    const match = /^\/v0\/b\/([^/]+)\/o\/(.+)$/.exec(url.pathname);
+    if (!match || ![`${projectId}.firebasestorage.app`, `${projectId}.appspot.com`].includes(match[1])) return '';
+    const key = decodeURIComponent(match[2]);
+    const parts = key.split('/');
+    return parts.length >= 3 && parts.every(part => part && part !== '.' && part !== '..' && !part.includes('\\')) ? key : '';
+  } catch {
+    return '';
+  }
+}
+
+export function referencedLegacyObject(content: Record<string, unknown>, projectId: string, source: string, namespace: 'posts' | 'comments'): string {
+  if (typeof content.userId !== 'string') return '';
+  const key = legacyObject(source, projectId);
+  if (!key.startsWith(`${namespace}/${content.userId}/`)) return '';
+  const fields = LEGACY_CONTENT_MEDIA_FIELDS.flatMap(field => content[field] ?? []);
+  if (Array.isArray(content.attachments)) {
+    for (const item of content.attachments) {
+      if (item && typeof item === 'object') fields.push(...LEGACY_ATTACHMENT_URL_FIELDS.map(field => item[field]));
+    }
+  }
+  return fields.some(candidate => legacyObject(candidate, projectId) === key) ? key : '';
+}
+
 /** One post namespace for both upload generations; never infer an owner from metadata. */
 export function canonicalPostMediaKey(key: string, authorId?: string): string | null {
   const parts = key.split('/');
   const namespaced = parts[0] === 'posts';
-  if (!namespaced && ['migration', 'profiles', 'legacy', 'comment-media', 'd1-comment-media'].includes(parts[0])) return null;
+  if (!namespaced && ['migration', 'profiles', 'legacy', 'mapped-legacy', 'comment-media', 'd1-comment-media'].includes(parts[0])) return null;
   const owner = parts[namespaced ? 1 : 0];
   const path = parts.slice(namespaced ? 2 : 1);
   if (!/^[A-Za-z0-9_-]{1,160}$/.test(owner || '') || (authorId && owner !== authorId)) return null;

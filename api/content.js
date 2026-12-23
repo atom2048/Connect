@@ -1,8 +1,7 @@
-import { FieldPath, Timestamp } from 'firebase-admin/firestore';
-import { adminDb, signLegacyMedia } from './_firebase-admin.js';
+import { FieldPath, Filter, Timestamp } from 'firebase-admin/firestore';
+import { adminDb } from './_firebase-admin.js';
 import { setApiHeaders, verifyFirebaseUser } from './_auth.js';
 import { serializeContent, visiblePost } from './_content-visibility.js';
-import { referencedLegacyObject } from './_legacy-storage-media.js';
 
 const validId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,160}$/.test(value);
 const COMMENT_FIELDS = ['postId', 'userId', 'text', 'mentions', 'attachments', 'imageURL', 'imageURLs',
@@ -29,8 +28,16 @@ function isValidCursor(value) {
     && Number.isInteger(value.nanoseconds) && value.nanoseconds >= 0 && value.nanoseconds < 1e9);
 }
 
-async function visibleSnapshots(db, viewerId, snapshots, now) {
-  const candidates = snapshots.filter(snapshot => snapshot.exists);
+async function viewerBlocks(db, viewerId) {
+  if (!viewerId) return new Set();
+  const blocks = db.collection('userBlocks');
+  const snapshot = await blocks.where(Filter.or(Filter.where('blockerId', '==', viewerId), Filter.where('blockedId', '==', viewerId)))
+    .select('blockerId', 'blockedId').get();
+  return new Set(snapshot.docs.map(doc => doc.get('blockerId') === viewerId ? doc.get('blockedId') : doc.get('blockerId')));
+}
+
+async function visibleSnapshots(db, viewerId, snapshots, now, blocked) {
+  const candidates = snapshots.filter(snapshot => snapshot.exists && !blocked.has(snapshot.get('userId')));
   const authors = new Set(viewerId ? candidates.flatMap(snapshot => {
     const post = snapshot.data();
     return post.visibility === 'friends' && validId(post.userId) && post.userId !== viewerId ? [post.userId] : [];
@@ -49,7 +56,7 @@ async function visibleSnapshots(db, viewerId, snapshots, now) {
   return candidates.filter(snapshot => visiblePost(snapshot.data(), viewerId, friendIds, now));
 }
 
-export function createContentHandler(db, verifyUser, signMedia = signLegacyMedia) {
+export function createContentHandler(db, verifyUser) {
   return async function handler(req, res) {
     setApiHeaders(res, 'POST');
     if (req.method === 'OPTIONS') return res.status(204).end();
@@ -65,29 +72,13 @@ export function createContentHandler(db, verifyUser, signMedia = signLegacyMedia
     const posts = db.collection('posts');
     const now = Date.now();
     try {
-      if (action === 'legacy-media') {
-        const { postId, commentId, source } = input;
-        if (!validId(postId) || (commentId != null && !validId(commentId)) || typeof source !== 'string' || source.length > 4096) {
-          return res.status(422).json({ error: 'invalid_media_reference' });
-        }
-        const refs = [posts.doc(postId)];
-        if (commentId) refs.push(db.collection('comments').doc(commentId));
-        const [post, comment] = await db.getAll(...refs);
-        const [visible] = await visibleSnapshots(db, viewerId, [post], now);
-        const target = commentId ? comment?.data() : visible?.data();
-        const bucket = process.env.FIREBASE_STORAGE_BUCKET || process.env.VITE_FIREBASE_STORAGE_BUCKET;
-        const path = visible && target && !target.deletedAt && (!commentId || target.postId === postId)
-          ? referencedLegacyObject(target, bucket, source, commentId ? 'comments' : 'posts') : '';
-        if (!path) return res.status(404).json({ error: 'media_not_found' });
-        return res.status(200).json({ url: await signMedia(bucket, path) });
-      }
       if (action === 'posts-by-id') {
         if (!Array.isArray(input.ids) || input.ids.length > 100 || !input.ids.every(validId)) {
           return res.status(422).json({ error: 'invalid_post_ids' });
         }
         const refs = Array.from(new Set(input.ids), id => posts.doc(id));
-        const docs = refs.length ? await db.getAll(...refs) : [];
-        const visible = await visibleSnapshots(db, viewerId, docs, now);
+        const [docs, blocked] = refs.length ? await Promise.all([db.getAll(...refs), viewerBlocks(db, viewerId)]) : [[], new Set()];
+        const visible = await visibleSnapshots(db, viewerId, docs, now, blocked);
         return res.status(200).json({ posts: visible.map(snapshot => serializeContent(snapshot)) });
       }
       if (action === 'feed' || action === 'profile-posts') {
@@ -95,13 +86,14 @@ export function createContentHandler(db, verifyUser, signMedia = signLegacyMedia
         const scope = action === 'profile-posts' ? posts.where('userId', '==', authorId) : posts;
         const size = Math.max(1, Math.min(action === 'feed' ? 30 : 100, Math.trunc(Number(input.limit)) || 20));
         const scanSize = size * (action === 'feed' ? 2 : 1);
-        const [primary, recentPublished] = await Promise.all([
+        const [primary, recentPublished, blocked] = await Promise.all([
           pageQuery(scope, cursor, 'createdAt', scanSize).get(),
           action === 'feed' && !cursor ? pageQuery(posts, null, 'publishedAt', size).get() : null,
+          viewerBlocks(db, viewerId),
         ]);
         const merged = new Map(primary.docs.map(doc => [doc.id, doc]));
         recentPublished?.docs.forEach(doc => merged.set(doc.id, doc));
-        const visible = await visibleSnapshots(db, viewerId, [...merged.values()], now);
+        const visible = await visibleSnapshots(db, viewerId, [...merged.values()], now, blocked);
         return res.status(200).json({
           posts: visible.map(doc => serializeContent(doc)),
           cursor: primary.size === scanSize ? cursorFrom(primary.docs.at(-1)) : null,
@@ -109,10 +101,14 @@ export function createContentHandler(db, verifyUser, signMedia = signLegacyMedia
       }
       if (action === 'profile-comments') {
         if (!validId(authorId)) return res.status(422).json({ error: 'invalid_author' });
-        const page = await pageQuery(db.collection('comments').where('userId', '==', authorId), cursor, 'createdAt', 50).get();
+        const [page, blocked] = await Promise.all([
+          pageQuery(db.collection('comments').where('userId', '==', authorId), cursor, 'createdAt', 50).get(),
+          viewerBlocks(db, viewerId),
+        ]);
+        if (blocked.has(authorId)) return res.status(200).json({ comments: [], cursor: null });
         const postIds = new Set(page.docs.map(doc => doc.get('postId')).filter(validId));
         const targets = postIds.size ? await db.getAll(...Array.from(postIds, id => posts.doc(id))) : [];
-        const visible = new Set((await visibleSnapshots(db, viewerId, targets, now)).map(doc => doc.id));
+        const visible = new Set((await visibleSnapshots(db, viewerId, targets, now, blocked)).map(doc => doc.id));
         return res.status(200).json({
           comments: page.docs.filter(doc => !doc.get('deletedAt') && visible.has(doc.get('postId')))
             .map(doc => serializeContent(doc, COMMENT_FIELDS)),

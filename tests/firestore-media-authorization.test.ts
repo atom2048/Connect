@@ -62,6 +62,28 @@ function mediaEnv(authorized: boolean, bodyText = 'synthetic image bytes', conte
 afterEach(() => vi.restoreAllMocks());
 
 describe('Firestore-synced R2 media authorization', () => {
+  it('requires a scoped unexpired grant before reading a mapped legacy object', async () => {
+    const { env, get } = mediaEnv(false, 'image-text');
+    const objectKey = 'migration/legacy/sha256/synthetic-image';
+    const key = 'mapped-legacy/' + objectKey;
+    const requestFor = (target: string, ticket = '') => new Request(
+      `https://worker.example.invalid/media/${target}${ticket ? '?ticket=' + ticket : ''}`,
+      { headers: { Range: 'bytes=0-4' } },
+    );
+    const scope = { key, postId: 'synthetic-post', viewerId: 'synthetic-viewer' };
+    expect((await media(requestFor(key), env, key)).status).toBe(404);
+    const expired = await createMediaAccessTicket('synthetic-ticket-secret', scope, Date.now() - 121_000, 120);
+    expect((await media(requestFor(key, expired), env, key)).status).toBe(404);
+    const ticket = await createMediaAccessTicket('synthetic-ticket-secret', scope, Date.now(), 120);
+    expect((await media(requestFor(key + '-other', ticket), env, key + '-other')).status).toBe(404);
+    expect(get).not.toHaveBeenCalled();
+    const authorized = await media(requestFor(key, ticket), env, key);
+    expect(authorized.status).toBe(206);
+    expect(await authorized.text()).toBe('image');
+    expect(authorized.headers.get('Cache-Control')).toBe('private, no-store');
+    expect(get).toHaveBeenCalledWith(objectKey, { range: { offset: 0, length: 5 } });
+  });
+
   it('returns a 404 without reading R2 when no currently visible post references the image', async () => {
     const { env, get, sqlCalls } = mediaEnv(false);
 

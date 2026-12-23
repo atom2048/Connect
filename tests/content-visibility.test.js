@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { serializeContent, visiblePost } from '../api/_content-visibility.js';
-import { referencedLegacyObject } from '../api/_legacy-storage-media.js';
+import { referencedLegacyObject } from '../worker/legacyMedia.ts';
 
 describe('Firestore content response policy', () => {
   const now = 1000;
@@ -28,17 +28,18 @@ describe('Firestore content response policy', () => {
   });
 
   it('matches only the trusted bucket, owner and exact object referenced in the document', () => {
-    const bucket = 'connect-test.appspot.com';
+    const project = 'connect-test';
+    const bucket = project + '.appspot.com';
     const makeURL = (path, host = 'firebasestorage.googleapis.com') =>
       `https://${host}/v0/b/${bucket}/o/${encodeURIComponent(path)}?alt=media`;
     const path = 'comments/author/画像.png';
     const source = makeURL(path);
     const data = { userId: author, attachments: [{ previewUrl: source + '&token=old' }] };
-    expect(referencedLegacyObject(data, bucket, source, 'comments')).toBe(path);
-    expect(referencedLegacyObject(data, bucket, source, 'posts')).toBe('');
-    expect(referencedLegacyObject(data, bucket, makeURL(path, 'example.com'), 'comments')).toBe('');
+    expect(referencedLegacyObject(data, project, source, 'comments')).toBe(path);
+    expect(referencedLegacyObject(data, project, source, 'posts')).toBe('');
+    expect(referencedLegacyObject(data, project, makeURL(path, 'example.com'), 'comments')).toBe('');
     expect(referencedLegacyObject(data, 'different-bucket', source, 'comments')).toBe('');
-    expect(referencedLegacyObject({ ...data, userId: 'another' }, bucket, source, 'comments')).toBe('');
-    expect(referencedLegacyObject(data, bucket, makeURL('comments/author/../secret/file.png'), 'comments')).toBe('');
+    expect(referencedLegacyObject({ ...data, userId: 'another' }, project, source, 'comments')).toBe('');
+    expect(referencedLegacyObject(data, project, makeURL('comments/author/../secret/file.png'), 'comments')).toBe('');
   });
 });

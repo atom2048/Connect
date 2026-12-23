@@ -30,10 +30,11 @@ describe('server-only search and retirement rules contract', () => {
     }
   });
 
-  it('does not leave a recursive storage fallback that can bypass DM write denial', async () => {
+  it('preserves the production deny-all policy on the legacy Firebase Storage origin', async () => {
     const rules = await readFile(new URL('../storage.rules', import.meta.url), 'utf8');
-    expect(rules).toContain('match /dm/{userId}/{allPaths=**}');
+    expect(rules).toContain('match /b/{bucket}/o/{allPaths=**}');
+    expect(rules).toContain('allow read: if false;');
     expect(rules).toContain('allow write: if false;');
-    expect(rules).not.toContain('match /{allPaths=**}');
+    expect(rules).not.toMatch(/allow (?:read|write): if (?!false)/);
   });
 });

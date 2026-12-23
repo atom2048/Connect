@@ -1360,7 +1360,7 @@ function canViewPost(post: (Pick<PostRecord, 'scheduledAt' | 'visibility' | 'use
 }
 export type ContentCursor = { id: string; seconds: number; nanoseconds: number };
 
-async function readContent(input: Record<string, unknown>): Promise<{ posts?: unknown[]; comments?: unknown[]; cursor?: ContentCursor | null; url?: string }> {
+async function readContent(input: Record<string, unknown>): Promise<{ posts?: unknown[]; comments?: unknown[]; cursor?: ContentCursor | null }> {
   const user = auth.currentUser;
   const headers = new Headers({ 'Content-Type': 'application/json' });
   if (user) headers.set('Authorization', `Bearer ${await user.getIdToken()}`);
@@ -1374,9 +1374,16 @@ async function readContent(input: Record<string, unknown>): Promise<{ posts?: un
 }
 
 export async function resolveLegacyMediaURL(postId: string, source: string, commentId?: string): Promise<string> {
-  const viewerId = auth.currentUser?.uid;
-  const { url } = await readContent({ action: 'legacy-media', postId, commentId, source });
-  if (!url || auth.currentUser?.uid !== viewerId || new URL(url).origin !== 'https://storage.googleapis.com') {
+  const user = auth.currentUser;
+  const uri = new URL(source);
+  const headers = new Headers({ 'Content-Type': 'application/json' });
+  if (user) headers.set('Authorization', `Bearer ${await user.getIdToken()}`);
+  const response = await fetch('/api/media/legacy', {
+    method: 'POST', headers, cache: 'no-store', body: JSON.stringify({ postId, commentId, source: uri.origin + uri.pathname }),
+  });
+  if (!response.ok) throw new Error('legacy_media_unavailable');
+  const { url } = await response.json() as { url?: string };
+  if (!url?.startsWith('/media/mapped-legacy/') || auth.currentUser?.uid !== user?.uid) {
     throw new Error('legacy_media_unavailable');
   }
   return url;
