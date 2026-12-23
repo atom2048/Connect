@@ -85,6 +85,7 @@ export const posts = sqliteTable('posts', {
   mediaVersion: integer('media_version').notNull().default(1),
   structureVersion: integer('structure_version').notNull().default(1),
   firestoreUpdateTime: text('firestore_update_time'),
+  sourceBackend: text('source_backend').notNull().default('d1'),
 }, (table) => ({
   feedIndex: index('posts_feed_idx').on(table.createdAt, table.id),
   authorFeedIndex: index('posts_author_feed_idx').on(table.authorId, table.createdAt, table.id),
@@ -99,6 +100,7 @@ export const comments = sqliteTable('comments', {
   authorId: text('author_id').notNull().references(() => profiles.id),
   body: text('body').notNull().default(''),
   parentCommentId: text('parent_comment_id'),
+  mediaJson: text('media_json').notNull().default('[]'),
   createdAt: timestamp('created_at').notNull(),
   updatedAt: timestamp('updated_at').notNull(),
   deletedAt: timestamp('deleted_at'),

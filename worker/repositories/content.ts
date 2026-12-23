@@ -1,4 +1,5 @@
-import { id, now, type QueryContext, run } from '../lib';
+import { commentAuthorPredicate, type CommentImage } from '../commentMedia';
+import { id, now, type QueryContext, run, visibilityPredicate } from '../lib';
 
 export async function createPostRecord(ctx: QueryContext, input: {
   authorId: string; body: string; visibility: string; media: unknown[]; hashtags: string[]; mentions: string[];
@@ -24,16 +25,36 @@ export async function createPostRecord(ctx: QueryContext, input: {
   return postId;
 }
 
-export async function createCommentRecord(ctx: QueryContext, input: { postId: string; authorId: string; body: string; parentCommentId?: string | null }): Promise<string> {
-  const commentId = id();
-  if (input.parentCommentId) {
-    const parent = await ctx.db.prepare('SELECT id FROM comments WHERE id = ? AND post_id = ? AND deleted_at IS NULL').bind(input.parentCommentId, input.postId).first();
-    if (!parent) throw new Error('comment_parent_not_found');
-  }
+export type StoredComment = {
+  id: string; author_id: string; post_id: string; body: string; parent_comment_id: string | null;
+  created_at: number; media_json: string;
+};
+
+export async function getVisibleCommentRecord(ctx: QueryContext, postId: string, commentId: string, viewerId: string) {
+  const visibility = visibilityPredicate(viewerId);
+  const blocked = commentAuthorPredicate(viewerId);
+  return ctx.db.prepare(`SELECT c.id,c.author_id,c.post_id,c.body,c.parent_comment_id,c.created_at,c.media_json
+    FROM comments c JOIN posts p ON p.id=c.post_id WHERE c.id=? AND c.post_id=? AND c.deleted_at IS NULL
+    AND ${visibility.sql} ${blocked.sql}`).bind(commentId, postId, ...visibility.bindings, ...blocked.bindings).first<StoredComment>();
+}
+
+export async function createCommentRecord(ctx: QueryContext, input: {
+  id: string; postId: string; authorId: string; body: string; parentCommentId: string | null; media: CommentImage[];
+}): Promise<StoredComment | null> {
+  const visibility = visibilityPredicate(input.authorId);
+  const parentBlock = commentAuthorPredicate(input.authorId, 'parent');
   const stamp = now();
-  await run(ctx, `INSERT INTO comments(id, post_id, author_id, body, parent_comment_id, created_at, updated_at, content_version, access_version, media_version, structure_version)
-    VALUES(?, ?, ?, ?, ?, ?, ?, 1, 1, 1, 1)`, [commentId, input.postId, input.authorId, input.body, input.parentCommentId || null, stamp, stamp]);
-  return commentId;
+  const rows = await ctx.db.prepare(`INSERT INTO comments(id, post_id, author_id, body, parent_comment_id,
+      created_at, updated_at, media_json, content_version, access_version, media_version, structure_version)
+    SELECT ?, p.id, ?, ?, ?, ?, ?, ?, 1, 1, 1, 1 FROM posts p WHERE p.id=? AND p.source_backend='d1' AND ${visibility.sql}
+      AND (? IS NULL OR EXISTS (SELECT 1 FROM comments parent WHERE parent.id=? AND parent.post_id=p.id
+        AND parent.deleted_at IS NULL ${parentBlock.sql}))
+    ON CONFLICT(id) DO NOTHING
+    RETURNING id, author_id, post_id, body, parent_comment_id, created_at, media_json`).bind(
+    input.id, input.authorId, input.body, input.parentCommentId, stamp, stamp, JSON.stringify(input.media),
+    input.postId, ...visibility.bindings, input.parentCommentId, input.parentCommentId, ...parentBlock.bindings,
+  ).all<StoredComment>();
+  return rows.results[0] || null;
 }
 
 type StoredPollOption = { text?: unknown; votes?: unknown; [key: string]: unknown };
@@ -134,8 +155,9 @@ export async function updatePostAiConsent(ctx: QueryContext, postId: string, aut
 }
 
 export async function upsertImportedPost(ctx: QueryContext, values: unknown[], firestoreUpdateTime: string | null = null): Promise<void> {
-  await run(ctx, `INSERT INTO posts(id, author_id, body, visibility, media_json, hashtags_json, mentions_json, reply_to_post_id, thread_root_id, quoted_post_id, poll_json, counts_json, created_at, updated_at, deleted_at, firestore_update_time) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  await run(ctx, `INSERT INTO posts(id, author_id, body, visibility, media_json, hashtags_json, mentions_json, reply_to_post_id, thread_root_id, quoted_post_id, poll_json, counts_json, created_at, updated_at, deleted_at, firestore_update_time, source_backend) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'firestore')
     ON CONFLICT(id) DO UPDATE SET author_id=excluded.author_id, body=excluded.body, visibility=excluded.visibility, media_json=excluded.media_json, hashtags_json=excluded.hashtags_json, mentions_json=excluded.mentions_json, reply_to_post_id=excluded.reply_to_post_id, thread_root_id=excluded.thread_root_id, quoted_post_id=excluded.quoted_post_id, updated_at=excluded.updated_at, deleted_at=excluded.deleted_at,
+      source_backend='firestore',
       firestore_update_time=COALESCE(excluded.firestore_update_time,posts.firestore_update_time),
       content_version=posts.content_version + CASE WHEN posts.body IS NOT excluded.body THEN 1 ELSE 0 END,
       access_version=posts.access_version + CASE WHEN posts.visibility IS NOT excluded.visibility OR posts.deleted_at IS NOT excluded.deleted_at THEN 1 ELSE 0 END,

@@ -1,3 +1,5 @@
+import { deleteDraftMedia, readDraftMedia, saveDraftMedia } from '../postDraftMedia.ts';
+import { bindCommentComposer } from '../commentComposer.ts';
 import { getState, setState } from '../state.ts';
 import { escapeHtml, formatTime, formatRelativeTime, getFirebaseErrorMessage, isIndexError, getFirestoreIndexUrl, normalizeProfileBio } from '../utils.ts';
 import { t } from '../i18n.ts';
@@ -12,7 +14,7 @@ import {
 } from '../auth.ts';
 import {
   getUserProfile, getDisplayUserProfile, getDisplayUserProfilesByIds, prefetchPostVideoURL, prefetchPostMediaURL, getPostViewerStates, enrichCommentRecords, updateUserProfile, createUserProfile,
-  getFeedPosts, getUserPosts, getPostById, createPost, createQuotePost, updatePost, deletePost,
+  getFeedPosts, type ContentCursor, getUserPosts, getPostById, createPost, createPostThread, createQuotePost, createQuoteThread, getQuoteSource, toggleCommentRepost, updatePost, deletePost,
   toggleLike, hasLiked, getComments, getCommentsPage, addComment, deleteComment,
   searchUsers, getAllUsers,
   getUserFriends, getUserFriendIds, getUserFriendCount, sendFriendRequest, acceptFriendRequest,
@@ -21,11 +23,10 @@ import {
   markNotificationRead, markAllNotificationsRead,
   createNotification,
   getTrendingPosts,
-  votePoll, uploadFile, uploadAttachmentFile,
+  votePoll, uploadFile, uploadAttachmentFile, uploadComposerAttachments, prepareAttachmentFile, deleteAttachmentFiles,
   toggleRepost, getRepostedPostIds, getUserComments, getUserPostCount,
   toggleCommentLike, updateComment,
   getFollowers, getFollowing, areMutualFriends,
-  createFriendQrToken, verifyFriendQrPayload, createMutualFriendship,
   createStory, deleteStory, getHomeStoryGroups, getUserStoryGroup, markStoryViewed, reactToStory, voteStoryPoll, STORY_REACTIONS,
   recordPostView, recordPostProfileClick, getLikes, getUserLikedPosts, toggleBookmark, hasBookmarked, getUserBookmarks,
 } from '../db.ts';
@@ -38,7 +39,7 @@ import {
 } from '../components.ts';
 import { auth, db } from '../firebase.ts';
 import { bindVideoLongPress } from '../videoLongPress.ts';
-import { armModalClickShield, isBackdropDismiss } from '../modalInteractions.ts';
+import { armModalClickShield, chooseDraftAction, isBackdropDismiss } from '../modalInteractions.ts';
 import { doc, getDoc, collection, updateDoc, serverTimestamp } from 'firebase/firestore';
 import type { DocumentSnapshot } from 'firebase/firestore';
 import QRCode from 'qrcode';
@@ -70,6 +71,7 @@ type PostDraft = {
   contentType?: 'user' | 'news' | 'advertisement' | 'system';
   scheduledAt?: string;
   quotedPostId?: string;
+  quotedCommentId?: string;
   imageNames?: string[];
   videoName?: string;
   gifUrls?: string[];
@@ -156,7 +158,7 @@ type CommentViewModel = Record<string, unknown> & {
 type FeedState = {
   posts: FeedPostViewModel[];
   loadedCount: number;
-  cursor: DocumentSnapshot | null;
+  cursor: ContentCursor | null;
   loading: boolean;
   hasMore: boolean;
   feedContainer: HTMLElement | null;
@@ -261,6 +263,7 @@ function toRenderPost(post: FeedPostViewModel | Record<string, unknown>): Render
     createdAt: toTimestampLike(post.createdAt),
     updatedAt: toTimestampLike(post.updatedAt),
     scheduledAt: toTimestampLike(post.scheduledAt),
+    publishedAt: post.publishedAt === undefined ? undefined : toTimestampLike(post.publishedAt),
   } as unknown as RenderPostInput;
 }
 
@@ -380,15 +383,19 @@ async function enrichPosts(posts: FeedPostViewModel[], currentUserId = '', initi
   // authorDisplayName/authorUsername/authorPhotoURL are legacy creation-time
   // snapshots. They must never win over the profile document when rendering.
   // Resolve every author ID freshly, including the author embedded in quotes.
-  const authorIds = [...new Set(posts.flatMap(post => {
-    const quote = post.quotedPost && typeof post.quotedPost === 'object'
-      ? post.quotedPost as Record<string, unknown>
-      : null;
-    return [
-      post.userId,
-      typeof quote?.userId === 'string' ? quote.userId : '',
-    ];
-  }).filter(Boolean))];
+  const sourcePromises = new Map<string, ReturnType<typeof getQuoteSource>>();
+  const sources = await Promise.all(posts.map(post => {
+    if (typeof post.quotedPostId !== 'string' || !post.quotedPostId || post.quoteUnavailableAtPublication) return null;
+    const commentId = String(post.quotedCommentId || '');
+    const key = post.quotedPostId + '/' + commentId;
+    let source = sourcePromises.get(key);
+    if (!source) {
+      source = withTimeout(getQuoteSource(post.quotedPostId, commentId), 2000, signal).catch((): null => null);
+      sourcePromises.set(key, source);
+    }
+    return source;
+  }));
+  const authorIds = [...new Set([...posts.map(post => post.userId), ...sources.map(source => source?.userId)].filter((id): id is string => Boolean(id)))];
   const profileMap = new Map<string, RenderProfile | null>();
   let processedAuthors = 0;
   await Promise.all(authorIds.map(async (uid) => {
@@ -407,9 +414,7 @@ async function enrichPosts(posts: FeedPostViewModel[], currentUserId = '', initi
     // Never fall back to creation-time profile fields. If the current profile
     // is unavailable, render the same neutral state for every post by uid.
     const author = profileMap.get(post.userId) ?? null;
-    const quote = post.quotedPost && typeof post.quotedPost === 'object'
-      ? post.quotedPost as Record<string, unknown>
-      : null;
+    const quote = sources[index];
     const quoteUserId = typeof quote?.userId === 'string' ? quote.userId : '';
     const quoteAuthor = quoteUserId ? profileMap.get(quoteUserId) : null;
     const quotedPost = quote ? {
@@ -501,7 +506,6 @@ function applyPostLikeState(postId: string, liked: boolean, likesCount: number, 
   postCardsFor(postId).forEach(card => {
     card.querySelectorAll<AppDomElement>('[data-action="like"]').forEach(btn => {
       btn.classList.toggle('liked', liked);
-      btn.classList.toggle('is-syncing', syncing);
       btn.disabled = syncing;
       btn.setAttribute('aria-pressed', liked ? 'true' : 'false');
       btn.setAttribute('aria-busy', syncing ? 'true' : 'false');
@@ -605,35 +609,6 @@ function rememberSeenFeedPosts(userId: string, posts: FeedPostViewModel[]): void
     const ids = posts.map((p: FeedPostViewModel) => p.id).filter(Boolean);
     const merged = Array.from(new Set([...ids, ...existing])).slice(0, 300);
     localStorage.setItem(`connect_seen_posts_${userId}`, JSON.stringify(merged));
-  } catch (e) {}
-}
-
-function parseMentionNames(text = ''): string[] {
-  return Array.from(new Set((text.match(/(^|\s)@([A-Za-z0-9_\u3040-\u30ff\u3400-\u9fff-]+)/g) || [])
-    .map(v => v.replace(/^.*@/, '').toLowerCase())
-    .filter(Boolean)));
-}
-
-export async function notifyMentions(text: string, fromUserId: string, postId: string, excludeIds: string[] = [], commentId = ''): Promise<void> {
-  const mentionNames = parseMentionNames(text);
-  if (mentionNames.length === 0) return;
-  try {
-    const users = await getAllUsers();
-    const excluded = new Set([fromUserId, ...excludeIds]);
-    for (const user of users) {
-      const names = [user.username, user.displayName].filter(Boolean).map(v => String(v).toLowerCase());
-      if (!excluded.has(user.uid) && names.some(name => mentionNames.includes(name))) {
-        await createNotification({
-          userId: user.uid,
-          type: 'mention',
-          fromUserId,
-          postId,
-          commentId: commentId || null,
-          eventId: commentId ? `${commentId}_${user.uid}` : `${postId}_${user.uid}`,
-          context: text.slice(0, 80),
-        }).catch(() => {});
-      }
-    }
   } catch (e) {}
 }
 
@@ -752,17 +727,24 @@ function savePostDraft(userId: string, draft: PostDraft): PostDraft | null {
     contentType: draft.contentType || 'user',
     scheduledAt: draft.scheduledAt || '',
     quotedPostId: draft.quotedPostId || '',
+    quotedCommentId: draft.quotedCommentId || '',
     imageNames: draft.imageNames || [],
     videoName: draft.videoName || '',
+    gifUrls: draft.gifUrls || [],
+    poll: draft.poll || null,
+    threadTexts: draft.threadTexts || [],
     updatedAt: Date.now(),
   };
-  writePostDrafts(userId, [next, ...drafts.filter((item: PostDraft) => item.id !== id)]);
+  const updated = [next, ...drafts.filter((item: PostDraft) => item.id !== id)];
+  writePostDrafts(userId, updated);
+  updated.slice(30).forEach(item => { if (item.id) void deleteDraftMedia(userId, item.id).catch(() => {}); });
   return next;
 }
 
 export function deletePostDraft(userId: string, draftId: string): void {
   if (!userId || !draftId) return;
   writePostDrafts(userId, readPostDrafts(userId).filter((draft: PostDraft) => draft.id !== draftId));
+  void deleteDraftMedia(userId, draftId).catch(() => {});
 }
 
 function getDraftFromHash() {
@@ -1134,7 +1116,7 @@ async function renderHomeStories() {
   const currentUser = getState('user');
   const shelf = getEl('story-shelf');
   if (!currentUser || !shelf) return;
-  shelf.innerHTML = renderLoadingSpinner();
+
   try {
     const groups = applyLocalViewedStories(await getHomeStoryGroups(currentUser.uid), currentUser.uid);
     homeStoryGroupsCache = Array.isArray(groups) ? groups.filter(group => group?.stories?.length) : [];
@@ -1213,7 +1195,7 @@ function openStoryComposer() {
     </div>
   `;
   document.body.insertAdjacentHTML('beforeend', html);
-  
+
 
   const modal = getEl('story-composer');
   const textEl = getEl('story-text');
@@ -1326,12 +1308,10 @@ function openStoryComposer() {
       let mediaType = text ? 'text' : 'text';
       if (selectedFile) {
         mediaType = resolveAttachmentMimeType(selectedFile).startsWith('video/') ? 'video' : 'image';
-        setStatus(mediaType === 'video' ? t('動画をアップロード中...') : t('画像をアップロード中...'));
         const ext = selectedFile.name.split('.').pop() || (mediaType === 'video' ? 'mp4' : 'jpg');
         storyAttachment = await uploadAttachmentFile(selectedFile, `stories/${currentUser.uid}/${Date.now()}_${Math.random().toString(36).slice(2)}.${ext}`);
         mediaUrl = storyAttachment.url;
       }
-      setStatus(t('ストーリーを投稿中...'));
       const story = await createStory({
         authorId: currentUser.uid,
         text,
@@ -1352,17 +1332,6 @@ function openStoryComposer() {
         mediaHeight: storyAttachment?.height,
         mediaDuration: storyAttachment?.duration,
       });
-      const friends = await getUserFriendIds(currentUser.uid).catch((): never[] => []);
-      for (const friendId of friends.slice(0, 20)) {
-        await createNotification({
-          userId: friendId,
-          type: 'friend_story',
-          fromUserId: currentUser.uid,
-          storyId: story.id,
-          eventId: `${story.id}_${friendId}`,
-          context: text.slice(0, 80),
-        }).catch(() => {});
-      }
       showAppToast(t('ストーリーを投稿しました'), 'success');
       close();
       await renderHomeStories();
@@ -1488,7 +1457,7 @@ export async function openStoryViewer(authorId: string, storyGroups: StoryGroupV
           </div>
         </div>
         <button class="story-nav story-nav-prev" id="story-prev" aria-label="${t('前へ')}">‹</button>
-        <div class="story-viewer-stage">${media}${bgm}${videoControls}${story.audioTitle ? `<div class="story-bgm-pill">♪ ${escapeHtml(story.audioTitle)}</div>` : ''}${textOverlay}${storyPoll}<div class="story-video-loading">${t('読み込み中...')}</div></div>
+        <div class="story-viewer-stage">${media}${bgm}${videoControls}${story.audioTitle ? `<div class="story-bgm-pill">♪ ${escapeHtml(story.audioTitle)}</div>` : ''}${textOverlay}${storyPoll}</div>
         <button class="story-nav story-nav-next" id="story-next" aria-label="${t('次へ')}">›</button>
         ${!isOwner ? `
           <div class="story-reaction-bar">
@@ -1590,15 +1559,6 @@ export async function openStoryViewer(authorId: string, storyGroups: StoryGroupV
         btn.disabled = true;
         try {
           await reactToStory(story.id, currentUser.uid, btn.dataset.reaction);
-          await createNotification({
-            userId: story.authorId,
-            type: 'story_reaction',
-            fromUserId: currentUser.uid,
-            storyId: story.id,
-            reactionType: btn.dataset.reaction || '',
-            eventId: `${story.id}_${currentUser.uid}_${btn.dataset.reaction || '_'}`,
-            context: btn.dataset.reaction,
-          });
           showAppToast(t('リアクションを送信しました'), 'success');
         } catch (e) {
           showAppToast(t('リアクション送信に失敗しました'), 'error');
@@ -1617,6 +1577,27 @@ export async function openStoryViewer(authorId: string, storyGroups: StoryGroupV
     }
   });
   await render();
+}
+
+const feedPageCache = new Map<string, { posts: FeedPostViewModel[]; expiresAt: number }>();
+const feedCacheKey = (viewerId: string, mode: string) => viewerId + '/' + mode;
+
+function retainFeedPage(viewerId: string): void {
+  const key = feedCacheKey(viewerId, feedState.mode);
+  feedPageCache.delete(key);
+  feedPageCache.set(key, { posts: feedState.posts.filter(post => (!post.visibility || post.visibility === 'public') && !post.quotedPostId).slice(0, 20), expiresAt: Date.now() + 20_000 });
+  if (feedPageCache.size > 4) {
+    const first = feedPageCache.keys().next().value;
+    if (first) feedPageCache.delete(first);
+  }
+}
+
+function restoreFeedPage(viewerId: string): boolean {
+  const cached = feedPageCache.get(feedCacheKey(viewerId, feedState.mode));
+  if (!cached?.posts.length || cached.expiresAt < Date.now()) return false;
+  feedState.posts = [...cached.posts];
+  renderFeedPosts();
+  return true;
 }
 
 type FeedRenderOptions = { initialLoad?: InitialLoadProgress; initialLoadSessionId?: number; signal?: AbortSignal };
@@ -1657,6 +1638,8 @@ export async function renderFeedPage(options: FeedRenderOptions = {}) {
   feedState.hasMore = true;
   feedState.renderedPostIds = new Set();
   feedState.mode = currentUser ? (localStorage.getItem(`connect_feed_mode_${currentUser.uid}`) || 'recommended') : 'recommended';
+  const viewerId = currentUser?.uid || '';
+  const cachedPage = restoreFeedPage(viewerId);
   document.querySelectorAll<AppDomElement>('.feed-tab').forEach(tab => {
     const active = tab.dataset.feedMode === feedState.mode;
     tab.classList.toggle('active', active);
@@ -1675,8 +1658,9 @@ export async function renderFeedPage(options: FeedRenderOptions = {}) {
       feedState.cursor = null;
       feedState.hasMore = true;
       feedState.renderedPostIds = new Set();
-      feedState.feedContainer.innerHTML = renderLoadingSpinner();
-       await loadFeedPosts({ signal: options.signal });
+      feedState.loading = false;
+      const cached = restoreFeedPage(viewerId);
+      await loadFeedPosts({ signal: options.signal, refresh: cached });
     });
   });
 
@@ -1686,16 +1670,16 @@ export async function renderFeedPage(options: FeedRenderOptions = {}) {
 
   // 初回ルートの完了は、ユーザーが読むフィードの初期データが描画されてからにする。
   // これにより起動ゲージは、実際の取得・補完処理が終わるまで完了しない。
-  await loadFeedPosts({ throwOnInitialFailure: true, initialLoad, initialLoadSessionId, signal: options.signal });
+  await loadFeedPosts({ throwOnInitialFailure: !cachedPage, initialLoad, initialLoadSessionId, signal: options.signal, refresh: cachedPage });
 
   // 無限スクロール
   setupInfiniteScroll();
   if (initialLoad && initialLoadSessionId !== undefined) initialLoad.completeTask('page-dom', initialLoadSessionId);
 }
 
-type LoadFeedPostsOptions = { throwOnInitialFailure?: boolean; initialLoad?: InitialLoadProgress; initialLoadSessionId?: number; signal?: AbortSignal };
+type LoadFeedPostsOptions = { refresh?: boolean; throwOnInitialFailure?: boolean; initialLoad?: InitialLoadProgress; initialLoadSessionId?: number; signal?: AbortSignal };
 
-async function loadFeedPosts({ throwOnInitialFailure = false, initialLoad, initialLoadSessionId, signal }: LoadFeedPostsOptions = {}) {
+async function loadFeedPosts({ refresh = false, throwOnInitialFailure = false, initialLoad, initialLoadSessionId, signal }: LoadFeedPostsOptions = {}) {
   const currentUser = getState('user');
   const run = initialLoadSessionId ?? initialLoad?.getSessionId();
   if (feedState.loading || !feedState.hasMore) return;
@@ -1714,8 +1698,8 @@ async function loadFeedPosts({ throwOnInitialFailure = false, initialLoad, initi
     let fetchedPosts: FeedPostViewModel[] = [];
     let uniqueEnriched: FeedPostViewModel[] = [];
     let attempts = 0;
-    const existingIds = new Set(feedState.posts.map(post => post.id).filter(Boolean));
-    const wasInitialLoad = feedState.posts.length === 0;
+    const existingIds = new Set(refresh ? [] : feedState.posts.map(post => post.id).filter(Boolean));
+    const wasInitialLoad = refresh || feedState.posts.length === 0;
 
     const trace = getActiveStartupTraceSession();
     const maxAttempts = wasInitialLoad ? 3 : 2;
@@ -1751,7 +1735,7 @@ async function loadFeedPosts({ throwOnInitialFailure = false, initialLoad, initi
       if (fetchedPosts.length === 0) break;
       const enriched = await enrichPosts(fetchedPosts, viewerId, initialLoad, run, signal);
       if (!isCurrentRequest()) return;
-      uniqueEnriched = enriched.filter(post => post.id && !existingIds.has(post.id) && !feedState.renderedPostIds.has(post.id));
+      uniqueEnriched = enriched.filter(post => post.id && !existingIds.has(post.id) && (refresh || !feedState.renderedPostIds.has(post.id)));
       attempts += 1;
     }
 
@@ -1759,7 +1743,8 @@ async function loadFeedPosts({ throwOnInitialFailure = false, initialLoad, initi
     if (initialLoad && run !== undefined) initialLoad.completeTask('page-request', run);
     if (initialLoad && run !== undefined && fetchedPosts.length === 0) initialLoad.completeTask('page-data', run);
 
-    feedState.posts = [...feedState.posts, ...uniqueEnriched];
+    feedState.posts = refresh ? uniqueEnriched : [...feedState.posts, ...uniqueEnriched];
+    retainFeedPage(viewerId);
     feedState.cursor = cursor;
     feedState.hasMore = Boolean(cursor && fetchedPosts.length > 0);
     if (viewerId) rememberSeenFeedPosts(viewerId, fetchedPosts);
@@ -1793,6 +1778,38 @@ async function loadFeedPosts({ throwOnInitialFailure = false, initialLoad, initi
   } finally {
     if (isCurrentGeneration()) feedState.loading = false;
   }
+}
+
+function stagePostPreview(text: string, userId: string, visualFiles: File[], remoteImages: string[], options: Partial<FeedPostViewModel> = {}) {
+  const container = feedState.feedContainer;
+  if (!container?.isConnected || getState('user')?.uid !== userId) return () => {};
+  const localURLs = visualFiles.map(file => URL.createObjectURL(file));
+  const preview = document.createElement('div');
+  preview.className = 'pending-post-preview';
+  preview.inert = true;
+  preview.innerHTML = renderPostCard(toRenderPost({
+    ...options, id: '', userId, text, imageURLs: [...localURLs, ...remoteImages], createdAt: new Date(),
+  }), toRenderProfile(getState('userProfile')));
+  container.prepend(preview);
+  return () => {
+    preview.remove();
+    localURLs.forEach(url => URL.revokeObjectURL(url));
+  };
+}
+
+function prependCreatedPosts(posts: FeedPostViewModel[]): void {
+  const container = feedState.feedContainer;
+  if (!container?.isConnected) return;
+  const fresh = posts.filter(post => !feedState.posts.some(item => item.id === post.id));
+  feedState.posts.unshift(...fresh);
+  if (!fresh.length) return;
+  container.querySelector(':scope > .empty-state')?.remove();
+  const staging = document.createElement('div');
+  staging.innerHTML = fresh.map(post => renderPostCard(toRenderPost(post), toRenderProfile(post.author), post.liked, post.reposted)).join('');
+  setupPostEventListeners(staging);
+  container.prepend(...Array.from(staging.children));
+  fresh.forEach(post => feedState.renderedPostIds.add(post.id));
+  recordVisiblePostViews(container);
 }
 
 function renderFeedPosts() {
@@ -1886,9 +1903,8 @@ function bindFeedLoadMore(container: HTMLElement): void {
   if (!loadMore || loadMore.dataset.feedLoadBound === 'true') return;
   loadMore.dataset.feedLoadBound = 'true';
   loadMore.addEventListener('click', async () => {
-    loadMore.textContent = t('読み込み中...');
     loadMore.disabled = true;
-    await loadFeedPosts();
+    try { await loadFeedPosts(); } finally { loadMore.disabled = false; }
   });
 }
 
@@ -2453,7 +2469,7 @@ function closePostActionMenus(): void {
 }
 
 function openPostActionMenu(
-  anchorBtn: AppDomElement,
+  anchorBtn: HTMLElement,
   menuClass: string,
   items: readonly PostActionMenuItem[],
   onSelect: (action: string) => void | Promise<void>,
@@ -2586,6 +2602,7 @@ async function openLikesModal(postId: string): Promise<void> {
 }
 export function setupPostEventListeners(container: HTMLElement | null): void {
   if (!container) return;
+  bindCommentMediaImages(container);
   bindPostMediaImageResolver();
   void setupAskAiButtons(container);
   container.querySelectorAll<AppDomElement>('.post-video, .post-video video, [data-no-open]').forEach(el => {
@@ -2859,7 +2876,7 @@ function openPostInsightsModal(post: FeedPostViewModel): void {
   getEl(modalId)?.addEventListener('click', (e) => { if (e.target === e.currentTarget) closeModalById(modalId); });
 }
 
-async function openEditPostModal(postId: string): Promise<void> {
+export async function openEditPostModal(postId: string): Promise<void> {
   const currentUser = getState('user');
   if (!currentUser || !postId) return;
   const post = await getPostById(postId).catch((_error: unknown): null => null);
@@ -2878,7 +2895,8 @@ async function openEditPostModal(postId: string): Promise<void> {
   const scheduled = scheduledAtValue && typeof scheduledAtValue === 'object' && 'toDate' in scheduledAtValue && typeof scheduledAtValue.toDate === 'function' ? scheduledAtValue.toDate() : null;
   const scheduledValue = scheduled ? new Date(scheduled.getTime() - scheduled.getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '';
   const currentContentKind = getPostContentKind(post);
-  const aiConsent = await getPostAiConsent(postId).catch((): null => null);
+  const pendingPublication = post.publishedAt === null || Boolean(scheduled && scheduled.getTime() > Date.now());
+  const aiConsent = pendingPublication ? null : await getPostAiConsent(postId).catch((): null => null);
   const aiConsentDisabled = !aiConsent || aiConsent.globalDisabled;
   document.body.insertAdjacentHTML('beforeend', `
     <div class="modal-overlay" id="${modalId}" role="dialog" aria-modal="true">
@@ -2897,7 +2915,7 @@ async function openEditPostModal(postId: string): Promise<void> {
             <p class="muted-small">有効にすると、この投稿を閲覧できるユーザーの質問に答えるため、投稿本文と許可した画像がOpenRouterへ送信されます。</p>
             <p class="muted-small" id="edit-post-ai-consent-status">${!aiConsent ? 'AI分析の設定を取得できませんでした。再読み込みして再試行してください。' : aiConsent.globalDisabled ? 'アカウントのAI分析設定が「許可しない」のため、先に設定を変更してください。' : ''}</p>
           </fieldset>
-          <label>${t('予約')}<input type="datetime-local" id="edit-post-scheduled" class="form-input" value="${escapeHtml(scheduledValue)}"></label>
+          ${pendingPublication ? `<label>${t('予約')}<input type="datetime-local" id="edit-post-scheduled" class="form-input" value="${escapeHtml(scheduledValue)}" required></label>` : ''}
           <div class="edit-media-note">${images.length ? `${t('現在の画像')}: ${images.length}${t('枚')}` : ''} ${post.videoURL ? t('動画あり') : ''}</div>
           ${images.length ? `<fieldset class="edit-post-image-alts" id="edit-post-image-alts"><legend>${t('画像の代替テキスト')}</legend><p class="muted-small">${t('画像ごとの内容説明は、スクリーンリーダー利用者にも表示されます。')}</p>${images.map((url, index) => `<label class="edit-post-image-alt-row" for="edit-post-image-alt-${index}"><img src="${escapeHtml(url)}" alt="" aria-hidden="true"><span>${t('画像')} ${index + 1}</span><input id="edit-post-image-alt-${index}" class="form-input edit-post-image-alt-input" type="text" maxlength="280" value="${escapeHtml(imageAlts[index])}" placeholder="${t('画像説明を入力')}"></label>`).join('')}</fieldset>` : ''}
           <input type="file" id="edit-post-images" multiple>
@@ -2916,7 +2934,6 @@ async function openEditPostModal(postId: string): Promise<void> {
   getEl('edit-post-save')?.addEventListener('click', async (e) => {
     const btn = e.currentTarget;
     if (!(btn instanceof HTMLButtonElement)) return;
-    const status = getEl('edit-post-status');
     btn.disabled = true;
     try {
       let imageURLs = [...storedImageURLs];
@@ -2930,24 +2947,19 @@ async function openEditPostModal(postId: string): Promise<void> {
         imageURLs = [];
         nextImageAlts = [];
         nextAttachments = nextAttachments.filter(item => item.kind !== 'image');
-        for (const [index, file] of imgFiles.slice(0, 4).entries()) {
-          const mimeType = await sniffAttachmentMimeType(file);
-          if (!mimeType.startsWith('image/')) continue;
-          status.textContent = `${t('画像をアップロード中...')} ${index + 1}`;
-          status.classList.remove('hidden');
-          const attachment = await uploadAttachmentFile(file, createPostMediaStoragePath(currentUser.uid, file, 'image'));
-          imageURLs.push(attachment.url);
-          nextAttachments.push(attachment);
-          nextImageAlts.push(mimeType === 'image/gif' ? 'GIF' : '');
-        }
+        const uploads = await uploadComposerAttachments(imgFiles.slice(0, 4), async file => {
+          if (!(await sniffAttachmentMimeType(file)).startsWith('image/')) throw new Error('画像ファイルを選択してください');
+          return uploadAttachmentFile(file, createPostMediaStoragePath(currentUser.uid, file, 'image'));
+        });
+        imageURLs = uploads.map(attachment => attachment.url);
+        nextAttachments.push(...uploads);
+        nextImageAlts = uploads.map(attachment => attachment.mimeType === 'image/gif' ? 'GIF' : '');
       }
       let videoURL = post.videoURL || '';
       const videoFile = getEl('edit-post-video')?.files?.[0];
       const videoMimeType = videoFile ? await sniffAttachmentMimeType(videoFile) : '';
       if (videoFile && videoMimeType.startsWith('video/')) {
         mediaChanged = true;
-        status.textContent = t('動画をアップロード中...');
-        status.classList.remove('hidden');
         const attachment = await uploadAttachmentFile(videoFile, createPostMediaStoragePath(currentUser.uid, videoFile, 'video'));
         videoURL = attachment.url;
         nextAttachments = nextAttachments.filter(item => item.kind !== 'video');
@@ -2970,8 +2982,9 @@ async function openEditPostModal(postId: string): Promise<void> {
       }
       showAppToast(t('投稿を更新しました'), 'success');
       close();
-      if (window.location.hash.includes('/post/')) refreshPostDetailPage(postId);
-      else renderFeedPage();
+      if (window.location.hash.includes('/post/')) void refreshPostDetailPage(postId);
+      if (window.location.hash.startsWith('#/drafts')) void import('./profile.ts').then(module => module.renderDraftsPage());
+      else if (window.location.hash.startsWith('#/feed')) void renderFeedPage();
     } catch (error) {
       showAppToast(`${t('更新に失敗しました')}: ${getFirebaseErrorMessage(error)}`, 'error');
       btn.disabled = false;
@@ -2979,7 +2992,20 @@ async function openEditPostModal(postId: string): Promise<void> {
   });
 }
 
-async function openQuoteRepostModal(postId: string): Promise<void> {
+async function postSubmissionId(draft: PostDraft, files: File[], video: File | null): Promise<string> {
+  const mediaIdentity = (file: File) => [file.name, file.size, file.lastModified, file.type];
+  const poll = draft.poll as PostPollDraft | null;
+  const details = [
+    draft.id, draft.text?.trim(), draft.visibility || 'public', draft.contentType || 'user',
+    draft.scheduledAt || '', draft.quotedPostId || '', draft.quotedCommentId || '',
+    draft.gifUrls || [], (draft.threadTexts || []).map(value => value.trim()).filter(Boolean),
+    poll?.question || '', poll?.options || [], files.map(mediaIdentity), video ? mediaIdentity(video) : null,
+  ];
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(details)));
+  return 'p-' + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function openQuoteRepostModal(postId: string, commentId = ''): Promise<void> {
   const currentUser = getState('user');
   if (!currentUser) return;
   const modalId = 'quote-repost-modal';
@@ -3007,6 +3033,9 @@ async function openQuoteRepostModal(postId: string): Promise<void> {
             <video id="quote-repost-video-preview-video" controls preload="none" playsinline></video>
             <button class="preview-remove-btn" id="quote-repost-video-remove" type="button">✕</button>
           </div>
+          <label class="form-label">${t('予約')}
+            <input type="datetime-local" id="quote-repost-scheduled" class="form-input">
+          </label>
           <div id="quote-repost-status" class="post-submit-status hidden" role="status" aria-live="polite"></div>
           <div id="quote-repost-preview">${renderLoadingSpinner()}</div>
           <div class="quote-repost-actions">
@@ -3021,19 +3050,34 @@ async function openQuoteRepostModal(postId: string): Promise<void> {
   let selectedImages: File[] = [];
   let selectedGifUrls: string[] = [];
   let selectedVideoFile: File | null = null;
-  const hasQuoteDraftContent = () => !!((getEl('quote-repost-text')?.value || '').trim() || selectedImages.length || selectedGifUrls.length || selectedVideoFile);
+  const quoteSchedule = getEl('quote-repost-scheduled');
+  const hasQuoteDraftContent = () => !!((getEl('quote-repost-text')?.value || '').trim() || selectedImages.length || selectedGifUrls.length || selectedVideoFile || quoteSchedule?.value);
+  let quoteDraftId = '';
   const saveQuoteDraft = () => savePostDraft(currentUser.uid, {
+    id: quoteDraftId,
     text: getEl('quote-repost-text')?.value || '',
     quotedPostId: postId,
+    quotedCommentId: commentId,
+    scheduledAt: quoteSchedule?.value || '',
     imageNames: selectedImages.map(file => file.name),
     gifUrls: [...selectedGifUrls],
     videoName: selectedVideoFile?.name || '',
       });
-  const close = (ask = false) => {
+  let quoteSubmitting = false;
+  const close = async (ask = false) => {
+    if (ask && quoteSubmitting) return;
     if (ask && hasQuoteDraftContent()) {
-      const save = confirm(`${t('下書き保存しますか？')}\nOK: ${t('下書き保存')} / キャンセル: ${t('破棄')}`);
-      if (save) {
-        saveQuoteDraft();
+      const decision = await chooseDraftAction();
+      if (decision === 'continue') return;
+      if (decision === 'save') {
+        const draft = saveQuoteDraft();
+        if (draft?.id) {
+          try { await saveDraftMedia(currentUser.uid, draft.id, { images: selectedImages, video: selectedVideoFile }); }
+          catch {
+            showAppToast('下書きの添付ファイルを保存できませんでした', 'error');
+            return;
+          }
+        }
         showAppToast(t('下書きを保存しました'), 'success');
       }
     }
@@ -3042,7 +3086,7 @@ async function openQuoteRepostModal(postId: string): Promise<void> {
   };
   getEl('quote-repost-close')?.addEventListener('click', () => close(true));
   getEl('quote-repost-cancel')?.addEventListener('click', () => close(true));
-  getEl(modalId)?.addEventListener('click', (e) => { if (e.target === e.currentTarget) close(); });
+  getEl(modalId)?.addEventListener('click', (e) => { if (e.target === e.currentTarget) void close(true); });
   const textarea = getEl('quote-repost-text');
   const count = getEl('quote-repost-count');
   textarea?.addEventListener('input', () => { if (count) count.textContent = textarea.value.length + '/1000'; });
@@ -3088,6 +3132,7 @@ async function openQuoteRepostModal(postId: string): Promise<void> {
       }
       if (!validateUploadFile(file, imageInput)) continue;
       selectedImages.push(file);
+      void prepareAttachmentFile(file).catch(() => {});
     }
     imageInput.value = '';
     renderQuoteImagePreviews();
@@ -3130,6 +3175,7 @@ async function openQuoteRepostModal(postId: string): Promise<void> {
       if (selectedImages.length + selectedGifUrls.length >= MAX_POST_IMAGE_COUNT) break;
       if (!validateUploadFile(file, imageInput)) continue;
       selectedImages.push(file);
+      void prepareAttachmentFile(file).catch(() => {});
       added = true;
     }
     for (const url of extractGifUrlsFromText(textPayload)) {
@@ -3149,7 +3195,7 @@ async function openQuoteRepostModal(postId: string): Promise<void> {
 
   let original: FeedPostViewModel | null = null;
   try {
-    original = await getPostById(postId);
+    original = await getQuoteSource(postId, commentId);
     if (!original) throw new Error(t('引用元の投稿を表示できません'));
     original.author = await getDisplayUserProfile(original.userId || '').catch((_error: unknown): null => null);
     const preview = getEl('quote-repost-preview');
@@ -3162,53 +3208,65 @@ async function openQuoteRepostModal(postId: string): Promise<void> {
     const btn = e.currentTarget;
     if (!(btn instanceof HTMLButtonElement)) return;
     const text = textarea?.value.trim() || '';
+    if (quoteSubmitting) return;
+    const scheduledAt = quoteSchedule?.value ? new Date(quoteSchedule.value) : null;
+    if (scheduledAt && scheduledAt.getTime() <= Date.now()) {
+      showAppToast('未来の日時を指定してください', 'error');
+      return;
+    }
+    quoteSubmitting = true;
     btn.disabled = true;
-    btn.textContent = t('投稿中...');
+    let attachments: Attachment[] = [];
+    let writeStarted = false;
+    const quoteOverlay = getEl(modalId);
+    const deferQuoteDialog = !scheduledAt && Boolean(feedState.feedContainer?.isConnected);
+    if (deferQuoteDialog) {
+      quoteOverlay?.classList.add('hidden');
+      document.body.classList.remove('quote-repost-modal-open');
+    }
+    const removePreview = scheduledAt ? () => {} : stagePostPreview(text, currentUser.uid, selectedImages, selectedGifUrls, {
+      quotedPostId: postId, quotedCommentId: commentId, quotedPost: original,
+    });
     try {
-      const imageURLs = [];
-      const attachments: Attachment[] = [];
-      for (const [index, file] of selectedImages.entries()) {
-        setQuoteStatus(`${t('画像をアップロード中...')} ${index + 1}/${selectedImages.length}`, true);
-        const mimeType = await sniffAttachmentMimeType(file);
-        if (!mimeType.startsWith('image/')) throw new Error('unsupported_image_file');
-        const path = createPostMediaStoragePath(currentUser.uid, file, 'image');
-        const attachment = await uploadAttachmentFile(file, path);
-        imageURLs.push(attachment.url);
-        attachments.push(attachment);
-      }
+      const draft = saveQuoteDraft();
+      quoteDraftId = draft?.id || quoteDraftId;
+      if (quoteDraftId) await saveDraftMedia(currentUser.uid, quoteDraftId, { images: selectedImages, video: selectedVideoFile }).catch(() => {});
+      const submissionId = await postSubmissionId(draft || { id: crypto.randomUUID(), text }, selectedImages, selectedVideoFile);
+      attachments = await uploadComposerAttachments([...selectedImages], (file, index) =>
+        uploadAttachmentFile(file, createPostMediaStoragePath(currentUser.uid, file, 'image', `${submissionId}-${index}`)));
+      const imageURLs = attachments.map(attachment => attachment.url);
       imageURLs.push(...selectedGifUrls);
       let videoURL = '';
       if (selectedVideoFile) {
-        setQuoteStatus(t('動画をアップロード中...'), true);
-        const mimeType = await sniffAttachmentMimeType(selectedVideoFile);
+          const mimeType = await sniffAttachmentMimeType(selectedVideoFile);
         if (!mimeType.startsWith('video/')) throw new Error('unsupported_video_file');
-        const path = createPostMediaStoragePath(currentUser.uid, selectedVideoFile, 'video');
+        const path = createPostMediaStoragePath(currentUser.uid, selectedVideoFile, 'video', submissionId);
         const attachment = await uploadAttachmentFile(selectedVideoFile, path);
         videoURL = attachment.url;
         attachments.push(attachment);
       }
-      setQuoteStatus(t('投稿を保存中...'), true);
-      const quote = await createQuotePost({ userId: currentUser.uid, text, quotedPostId: postId, imageURLs, attachments, videoURL });
+      writeStarted = true;
+      const quote = await createQuotePost({ userId: currentUser.uid, text, quotedPostId: postId, quotedCommentId: commentId, imageURLs, attachments, videoURL, scheduledAt }, submissionId);
+      deletePostDraft(currentUser.uid, quoteDraftId);
       quote.author = getState('userProfile');
       quote.liked = false;
       quote.reposted = false;
-      if (feedState?.posts) { feedState.posts.unshift(quote); renderFeedPosts(); }
-      if (original && original.userId !== currentUser.uid) {
-        await createNotification({
-          userId: original.userId,
-          type: 'repost',
-          fromUserId: currentUser.uid,
-          postId,
-          eventId: `quote-repost:${quote.id}`,
-        });
-      }
-      showAppToast(t('引用リポストしました'), 'success');
+      if (!scheduledAt) prependCreatedPosts([quote]);
+      showAppToast(scheduledAt ? t('予約投稿を保存しました') : t('引用リポストしました'), 'success');
       close(false);
     } catch (error) {
+      if (!writeStarted) void deleteAttachmentFiles(attachments);
+      if (deferQuoteDialog && quoteOverlay?.isConnected) {
+        quoteOverlay.classList.remove('hidden');
+        document.body.classList.add('quote-repost-modal-open');
+      }
       setQuoteStatus('', false);
       showAppToast(t('引用リポストに失敗しました') + ': ' + getFirebaseErrorMessage(error), 'error');
       btn.disabled = false;
       btn.textContent = t('引用して投稿');
+    } finally {
+      removePreview();
+      quoteSubmitting = false;
     }
   });
   setTimeout(() => textarea?.focus(), 50);
@@ -3265,7 +3323,11 @@ function setupPostCreation() {
   let currentThreadId = '';
   let lastFailedPost: { text?: string; images?: File[]; gifUrls?: string[]; imageAlts?: string[]; video?: File | null; poll?: Poll | null; isThread?: boolean; threadTexts?: string[] } | null = null;
   let activeDraftId = getDraftFromHash();
+  let draftRevision = 0;
+  let draftMediaWrite: Promise<unknown> | null = null;
+  let lastDraftMedia: { id: string; images: File[]; video: File | null; imageAlts: string[] } | null = null;
   let draftQuotedPostId = '';
+  let draftQuotedCommentId = '';
   const defaultVisibility = localStorage.getItem(`connect_default_visibility_${currentUser.uid}`) || 'public';
   if (visibilityInput && !activeDraftId) visibilityInput.value = defaultVisibility;
   if (fullscreenVisibilityInput && !activeDraftId) fullscreenVisibilityInput.value = defaultVisibility;
@@ -3299,7 +3361,7 @@ function setupPostCreation() {
       input.addEventListener('input', () => {
         selectedThreadTexts[Number(input.dataset.threadIndex)] = input.value.slice(0, 1000);
         updatePostFormState();
-        persistCurrentDraft(true);
+        persistCurrentDraft();
       });
     });
     threadListEl.querySelectorAll<AppDomElement>('[data-thread-remove]').forEach(btn => {
@@ -3307,7 +3369,7 @@ function setupPostCreation() {
         selectedThreadTexts.splice(Number(btn.dataset.threadRemove), 1);
         renderThreadInputs();
         updatePostFormState();
-        persistCurrentDraft(true);
+        persistCurrentDraft();
       });
     });
   }
@@ -3356,18 +3418,28 @@ function setupPostCreation() {
     contentType: (contentKindInput?.value || 'user') as PostDraft['contentType'],
     scheduledAt: scheduledInput?.value || '',
     quotedPostId: draftQuotedPostId || '',
+    quotedCommentId: draftQuotedCommentId || '',
     imageNames: selectedImages.map(file => file.name),
     gifUrls: [...selectedGifUrls],
     videoName: selectedVideoFile?.name || '',
+    threadTexts: [...selectedThreadTexts],
+    poll: getPollDraft(),
   });
 
   const hasDraftContent = () => !!(textarea.value.trim() || selectedImages.length || selectedGifUrls.length || selectedVideoFile || scheduledInput?.value || getPollDraft() || selectedThreadTexts.some(v => v.trim()));
 
-  const persistCurrentDraft = (silent = true) => {
+  const persistCurrentDraft = () => {
     if (!hasDraftContent()) return null;
     const saved = savePostDraft(currentUser.uid, currentDraftPayload());
     activeDraftId = saved?.id || activeDraftId;
-    if (!silent) showAppToast(t('下書きを保存しました'), 'success');
+    if (activeDraftId && (!lastDraftMedia || lastDraftMedia.id !== activeDraftId
+      || lastDraftMedia.video !== selectedVideoFile || lastDraftMedia.images.length !== selectedImages.length
+      || selectedImages.some((file, index) => file !== lastDraftMedia?.images[index])
+      || selectedImageAlts.some((alt, index) => alt !== lastDraftMedia?.imageAlts[index]))) {
+      lastDraftMedia = { id: activeDraftId, images: [...selectedImages], video: selectedVideoFile, imageAlts: [...selectedImageAlts] };
+      draftMediaWrite = saveDraftMedia(currentUser.uid, activeDraftId, lastDraftMedia);
+      void draftMediaWrite.catch(() => { lastDraftMedia = null; });
+    }
     return saved;
   };
 
@@ -3405,17 +3477,58 @@ function setupPostCreation() {
     textarea.focus();
   }
 
-  function requestCloseComposer() {
+  async function requestCloseComposer() {
+    if (posting) return;
     if (!hasDraftContent()) return closeComposerFullscreen(true);
-    const save = confirm(`${t('下書き保存しますか？')}\nOK: ${t('下書き保存')} / キャンセル: ${t('破棄')}`);
-    if (save) persistCurrentDraft(false);
-    closeComposerFullscreen(true);
+    const decision = await chooseDraftAction();
+    if (decision === 'continue') return;
+    if (decision === 'save') {
+      persistCurrentDraft();
+      try { await draftMediaWrite; }
+      catch {
+        showAppToast('下書きの添付ファイルを保存できませんでした', 'error');
+        return;
+      }
+      showAppToast(t('下書きを保存しました'), 'success');
+    }
+    else {
+      draftRevision++;
+      deletePostDraft(currentUser.uid, activeDraftId);
+      if (getDraftFromHash()) history.replaceState(history.state, '', '#/feed');
+      activeDraftId = draftQuotedPostId = draftQuotedCommentId = '';
+      lastDraftMedia = null;
+      draftMediaWrite = null;
+      lastFailedPost = null;
+      selectedImages = [];
+      selectedGifUrls = [];
+      selectedImageAlts = [];
+      selectedThreadTexts = [];
+      currentThreadId = '';
+      textarea.value = '';
+      if (fullscreenTextarea) fullscreenTextarea.value = '';
+      if (scheduledInput) scheduledInput.value = '';
+      if (fullscreenScheduledInput) fullscreenScheduledInput.value = '';
+      if (visibilityInput) visibilityInput.value = 'public';
+      if (fullscreenVisibilityInput) fullscreenVisibilityInput.value = 'public';
+      if (contentKindInput) contentKindInput.value = 'user';
+      if (fullscreenContentKindInput) fullscreenContentKindInput.value = 'user';
+      if (pollQuestionInput) pollQuestionInput.value = '';
+      if (pollExpiryInput) pollExpiryInput.value = '24';
+      pollOptionInputs.forEach(input => { input.value = ''; });
+      pollFields?.classList.add('hidden');
+      clearSelectedVideo();
+      renderImagePreviews();
+      renderThreadInputs();
+      setRetryState();
+      updatePostFormState();
+    }
+    closeComposerFullscreen(false);
   }
 
   textarea.addEventListener('input', () => {
     if (!composerFullscreenOpen && fullscreenTextarea) fullscreenTextarea.value = textarea.value;
     updatePostFormState();
-    persistCurrentDraft(true);
+    persistCurrentDraft();
   });
 
   composerFab?.addEventListener('click', openComposerFullscreen);
@@ -3423,16 +3536,16 @@ function setupPostCreation() {
   fullscreenTextarea?.addEventListener('input', () => {
     textarea.value = fullscreenTextarea.value;
     updatePostFormState();
-    persistCurrentDraft(true);
+    persistCurrentDraft();
   });
   pollToggleBtn?.addEventListener('click', () => {
     pollFields?.classList.toggle('hidden');
     updatePostFormState();
-    persistCurrentDraft(true);
+    persistCurrentDraft();
   });
   [pollQuestionInput, pollExpiryInput, ...pollOptionInputs].filter(Boolean).forEach(el => {
-    el.addEventListener('input', () => { updatePostFormState(); persistCurrentDraft(true); });
-    el.addEventListener('change', () => { updatePostFormState(); persistCurrentDraft(true); });
+    el.addEventListener('input', () => { updatePostFormState(); persistCurrentDraft(); });
+    el.addEventListener('change', () => { updatePostFormState(); persistCurrentDraft(); });
   });
   addThreadItemBtn?.addEventListener('click', () => {
     selectedThreadTexts.push('');
@@ -3453,6 +3566,7 @@ function setupPostCreation() {
       if (selectedImages.length + selectedGifUrls.length >= MAX_POST_IMAGE_COUNT) break;
       if (!validateUploadFile(file, fileInput)) continue;
       selectedImages.push(file);
+      void prepareAttachmentFile(file).catch(() => {});
       selectedImageAlts.push('');
       added = true;
     }
@@ -3468,7 +3582,7 @@ function setupPostCreation() {
       event.preventDefault();
       renderImagePreviews();
       updatePostFormState();
-      persistCurrentDraft(true);
+      persistCurrentDraft();
       showAppToast(t('画像/GIFを添付しました'), 'success');
     }
   };
@@ -3505,7 +3619,7 @@ function setupPostCreation() {
     if (fullscreenTextarea) fullscreenTextarea.value = nextValue;
     renderImagePreviews();
     updatePostFormState();
-    persistCurrentDraft(true);
+    persistCurrentDraft();
     showAppToast(t('GIFを添付しました'), 'success');
   };
   textarea.addEventListener('input', () => setTimeout(consumeGifUrlsFromComposerText, 0));
@@ -3532,9 +3646,11 @@ function setupPostCreation() {
   const hasImageDrop = (transfer: DataTransfer | null): boolean => Array.from(transfer?.items || [])
     .some(item => item.kind === 'file' && (item.type.startsWith('image/') || !item.type || item.type === 'application/octet-stream'));
   const attachDroppedImages = async (files: File[]): Promise<void> => {
+    const revision = draftRevision;
     let added = false;
     for (const file of files) {
       const mimeType = await sniffAttachmentMimeType(file);
+      if (revision !== draftRevision) return;
       if (!mimeType.startsWith('image/')) continue;
       if (selectedImages.length + selectedGifUrls.length >= MAX_POST_IMAGE_COUNT) {
         showAppToast(`${t('画像は')}${MAX_POST_IMAGE_COUNT}${t('枚までです')}`, 'error');
@@ -3542,13 +3658,14 @@ function setupPostCreation() {
       }
       if (!validateUploadFile(file, fileInput)) continue;
       selectedImages.push(file);
+      void prepareAttachmentFile(file).catch(() => {});
       selectedImageAlts.push(resolveAttachmentMimeType(file) === 'image/gif' ? 'GIF' : '');
       added = true;
     }
     if (!added) return;
     renderImagePreviews();
     updatePostFormState();
-    persistCurrentDraft(true);
+    persistCurrentDraft();
     showAppToast(t('画像を添付しました'), 'success');
   };
   const bindImageDropTarget = (target: HTMLTextAreaElement | null): void => {
@@ -3581,10 +3698,12 @@ function setupPostCreation() {
 
   if (fileInput) {
     fileInput.addEventListener('change', async () => {
+      const revision = draftRevision;
       const files = Array.from(fileInput.files || []);
       let mediaChanged = false;
       for (const file of files) {
         const mimeType = await sniffAttachmentMimeType(file);
+        if (revision !== draftRevision) return;
         if (isVideoFile(file)) {
           if (selectedVideoFile) {
             showAppToast(t('動画は1本までです'), 'error');
@@ -3592,6 +3711,7 @@ function setupPostCreation() {
           }
           if (!validateUploadFile(file, fileInput)) continue;
           const duration = await getVideoDuration(file).catch(() => 0);
+          if (revision !== draftRevision) return;
           if (duration && duration > MAX_VIDEO_UPLOAD_SECONDS) {
             showAppToast(`${t('動画は')} ${MAX_VIDEO_UPLOAD_SECONDS / 60}${t('分以内にしてください')}`, 'error');
             continue;
@@ -3615,6 +3735,7 @@ function setupPostCreation() {
         }
         if (!validateUploadFile(file, fileInput)) continue;
         selectedImages.push(file);
+      void prepareAttachmentFile(file).catch(() => {});
         selectedImageAlts.push(mimeType === 'image/gif' ? 'GIF' : '');
         mediaChanged = true;
       }
@@ -3622,7 +3743,7 @@ function setupPostCreation() {
       if (mediaChanged) {
         renderImagePreviews();
         updatePostFormState();
-        persistCurrentDraft(true);
+        persistCurrentDraft();
       }
     });
   }
@@ -3654,13 +3775,13 @@ function setupPostCreation() {
           }
           renderImagePreviews();
           updatePostFormState();
-          persistCurrentDraft(true);
+          persistCurrentDraft();
         });
       });
       root.querySelectorAll<AppDomElement>('.preview-alt-input').forEach(input => {
         input.addEventListener('input', () => {
           selectedImageAlts[parseInt(input.dataset.altInput)] = input.value.slice(0, 280);
-          persistCurrentDraft(true);
+          persistCurrentDraft();
         });
       });
       root.querySelectorAll<AppDomElement>('.preview-alt-btn').forEach(btn => {
@@ -3709,7 +3830,7 @@ function setupPostCreation() {
       if (videoPreviewDiv) videoPreviewDiv.classList.remove('hidden');
       if (fullscreenVideoPreviewVideo) fullscreenVideoPreviewVideo.src = URL.createObjectURL(file);
       if (fullscreenVideoPreviewDiv) fullscreenVideoPreviewDiv.classList.remove('hidden');
-      persistCurrentDraft(true);
+      persistCurrentDraft();
     });
   }
 
@@ -3721,12 +3842,14 @@ function setupPostCreation() {
       if (fullscreenVideoPreviewDiv) fullscreenVideoPreviewDiv.classList.add('hidden');
       if (fullscreenVideoPreviewVideo) fullscreenVideoPreviewVideo.src = '';
       updatePostFormState();
-      persistCurrentDraft(true);
+      persistCurrentDraft();
   };
   videoRemoveBtn?.addEventListener('click', clearSelectedVideo);
   fullscreenVideoRemoveBtn?.addEventListener('click', clearSelectedVideo);
 
+  let posting = false;
   async function doPost(isThread = false) {
+    if (posting) return;
     const currentUser = getState('user');
     if (!currentUser) return;
 
@@ -3736,47 +3859,42 @@ function setupPostCreation() {
       return;
     }
 
+    posting = true;
     submitBtn.disabled = true;
-    submitBtn.textContent = t('投稿中...');
     if (fullscreenSubmitBtn) {
       fullscreenSubmitBtn.disabled = true;
-      fullscreenSubmitBtn.textContent = t('投稿中...');
     }
     setRetryState('', false);
-    setSubmitStatus(t('投稿を準備中...'), true);
+    const scheduledValue = scheduledInput?.value || '';
+    const scheduledAt = scheduledValue ? new Date(scheduledValue) : null;
+    const restoreFullscreen = composerFullscreenOpen && !scheduledAt;
+    if (restoreFullscreen) closeComposerFullscreen(false);
+    const removePreview = scheduledAt ? () => {} : stagePostPreview(text, currentUser.uid, selectedImages, selectedGifUrls);
+    let attachments: Attachment[] = [];
+    let committed = false;
+    let writeStarted = false;
 
     try {
-      const imageURLs = [];
-      const attachments: Attachment[] = [];
-      for (const [index, file] of selectedImages.entries()) {
-        setSubmitStatus(`${t('画像をアップロード中...')} ${index + 1}/${selectedImages.length}`, true);
-        const mimeType = await sniffAttachmentMimeType(file);
-        if (!mimeType.startsWith('image/')) throw new Error('unsupported_image_file');
-        const path = createPostMediaStoragePath(currentUser.uid, file, 'image');
-        const attachment = await uploadAttachmentFile(file, path);
-        imageURLs.push(attachment.url);
-        attachments.push(attachment);
-      }
+      if (scheduledAt && scheduledAt.getTime() <= Date.now()) throw new Error('未来の日時を指定してください');
+      const savedDraft = persistCurrentDraft();
+      await draftMediaWrite?.catch(() => {});
+      const submissionId = await postSubmissionId(savedDraft || { ...currentDraftPayload(), id: crypto.randomUUID() }, selectedImages, selectedVideoFile);
+      attachments = await uploadComposerAttachments([...selectedImages], (file, index) =>
+        uploadAttachmentFile(file, createPostMediaStoragePath(currentUser.uid, file, 'image', `${submissionId}-${index}`)));
+      const imageURLs = attachments.map(attachment => attachment.url);
       imageURLs.push(...selectedGifUrls);
 
       let videoURL = '';
       if (selectedVideoFile) {
-        setSubmitStatus(t('動画をアップロード中...'), true);
         const mimeType = await sniffAttachmentMimeType(selectedVideoFile);
         if (!mimeType.startsWith('video/')) throw new Error('unsupported_video_file');
-        const path = createPostMediaStoragePath(currentUser.uid, selectedVideoFile, 'video');
+        const path = createPostMediaStoragePath(currentUser.uid, selectedVideoFile, 'video', submissionId);
         const attachment = await uploadAttachmentFile(selectedVideoFile, path);
         videoURL = attachment.url;
         attachments.push(attachment);
       }
+      if (!currentThreadId && isThread) currentThreadId = `thread_${Date.now()}_${currentUser.uid}`;
 
-      if (!currentThreadId && isThread) {
-        currentThreadId = `thread_${Date.now()}_${currentUser.uid}`;
-      }
-
-      setSubmitStatus(t('投稿を保存中...'), true);
-      const scheduledValue = scheduledInput?.value || '';
-      const scheduledAt = scheduledValue ? new Date(scheduledValue) : null;
       const postPayload: CreatePostPayload = {
         userId: currentUser.uid,
         contentType: (contentKindInput?.value || 'user') as CreatePostPayload['contentType'],
@@ -3799,44 +3917,42 @@ function setupPostCreation() {
         postPayload.threadIndex = 0;
         postPayload.threadCount = threadCount;
       }
-      const newPost = draftQuotedPostId
-        ? await createQuotePost({ ...postPayload, quotedPostId: draftQuotedPostId })
-        : await createPost(postPayload);
-      await notifyMentions(text, currentUser.uid, newPost.id);
-      const extraThreadPosts = [];
-      for (const [threadOffset, threadText] of cleanThreadTexts.entries()) {
-        const threadPost = await createPost({
-          userId: currentUser.uid,
-          contentType: postPayload.contentType,
-          text: threadText,
-          imageURLs: [],
-          videoURL: '',
-          threadId: postPayload.threadId,
-          threadIndex: threadOffset + 1,
-          threadCount,
-          visibility: postPayload.visibility,
-          scheduledAt,
-        });
-        await notifyMentions(threadText, currentUser.uid, threadPost.id);
-        threadPost.author = getState('userProfile');
-        threadPost.liked = false;
-        threadPost.reposted = false;
-        extraThreadPosts.push(threadPost);
+      const threadEntries = cleanThreadTexts.map((threadText, index): CreatePostPayload => ({
+        userId: currentUser.uid,
+        contentType: postPayload.contentType,
+        text: threadText,
+        imageURLs: [],
+        imageAlts: [],
+        videoURL: '',
+        threadId: postPayload.threadId,
+        threadIndex: index + 1,
+        threadCount,
+        visibility: postPayload.visibility,
+        scheduledAt,
+      }));
+      writeStarted = true;
+      const posts = draftQuotedPostId
+        ? await createQuoteThread({ ...postPayload, quotedPostId: draftQuotedPostId, quotedCommentId: draftQuotedCommentId }, threadEntries, submissionId)
+        : await createPostThread([postPayload, ...threadEntries], submissionId);
+      committed = true;
+      for (const post of posts) {
+        post.author = getState('userProfile');
+        post.liked = false;
+        post.reposted = false;
       }
-      newPost.author = getState('userProfile');
-      newPost.liked = false;
-      newPost.reposted = false;
 
       if (!scheduledAt || scheduledAt.getTime() <= Date.now()) {
-        feedState.posts.unshift(newPost, ...extraThreadPosts);
-        renderFeedPosts();
+        prependCreatedPosts(posts);
       }
       showAppToast(scheduledAt && scheduledAt.getTime() > Date.now() ? t('予約投稿を保存しました') : t('投稿しました'), 'success');
       setSubmitStatus('', false);
       lastFailedPost = null;
+      draftRevision++;
       if (activeDraftId) deletePostDraft(currentUser.uid, activeDraftId);
       activeDraftId = '';
-      draftQuotedPostId = '';
+      lastDraftMedia = null;
+      draftMediaWrite = null;
+      draftQuotedPostId = draftQuotedCommentId = '';
 
       textarea.value = '';
       if (fullscreenTextarea) fullscreenTextarea.value = '';
@@ -3884,6 +4000,11 @@ function setupPostCreation() {
         if (addThreadBtn) addThreadBtn.style.display = 'none';
       }
     } catch (e) {
+      if (!writeStarted) void deleteAttachmentFiles(attachments);
+      if (committed) {
+        showAppToast('投稿は保存されました。画面を更新して確認してください。', 'info');
+        return;
+      }
       lastFailedPost = {
         text,
         images: [...selectedImages],
@@ -3895,8 +4016,11 @@ function setupPostCreation() {
       const message = `${t('投稿に失敗しました')}: ${getFirebaseErrorMessage(e)}`;
       setSubmitStatus('', false);
       setRetryState(message, true);
+      if (restoreFullscreen && textarea.isConnected) openComposerFullscreen();
       showAppToast(message, 'error', { label: t('再投稿'), onClick: () => retryBtn?.click() });
     } finally {
+      removePreview();
+      posting = false;
       submitBtn.disabled = false;
       if (!isThread) submitBtn.textContent = t('投稿する');
       if (fullscreenSubmitBtn) fullscreenSubmitBtn.textContent = t('投稿する');
@@ -3928,6 +4052,7 @@ function setupPostCreation() {
     const draft = readPostDrafts(currentUser.uid).find(item => item.id === activeDraftId);
     if (draft) {
       draftQuotedPostId = draft.quotedPostId || '';
+      draftQuotedCommentId = draft.quotedCommentId || '';
       textarea.value = draft.text || '';
       if (fullscreenTextarea) fullscreenTextarea.value = textarea.value;
       if (visibilityInput) visibilityInput.value = draft.visibility || 'public';
@@ -3946,10 +4071,28 @@ function setupPostCreation() {
         (draftPoll.options || []).forEach((option: { text?: string }, index: number) => { if (pollOptionInputs[index]) pollOptionInputs[index].value = option.text || ''; });
       }
       renderImagePreviews();
-      const names = [...(draft.imageNames || []), ...(draft.gifUrls || []), draft.videoName].filter(Boolean);
-      if (names.length) {
-        setSubmitStatus(`${t('下書きの添付ファイル')}: ${names.join(', ')}（${t('再選択してください')}）`, true);
-      }
+      const savedId = activeDraftId;
+      void readDraftMedia(currentUser.uid, savedId).catch((): undefined => undefined).then(media => {
+        if (activeDraftId !== savedId || !textarea.isConnected) return;
+        if (media && !selectedImages.length && !selectedVideoFile) {
+          selectedImages = media.images;
+          selectedImageAlts = media.imageAlts || [];
+          selectedVideoFile = media.video;
+          selectedImages.forEach(file => { void prepareAttachmentFile(file).catch(() => {}); });
+          if (selectedVideoFile) {
+            const url = URL.createObjectURL(selectedVideoFile);
+            if (videoPreviewVideo) videoPreviewVideo.src = url;
+            if (fullscreenVideoPreviewVideo) fullscreenVideoPreviewVideo.src = url;
+            videoPreviewDiv?.classList.remove('hidden');
+            fullscreenVideoPreviewDiv?.classList.remove('hidden');
+          }
+          renderImagePreviews();
+          updatePostFormState();
+          return;
+        }
+        const names = [...(draft.imageNames || []), draft.videoName].filter(Boolean);
+        if (names.length) setSubmitStatus(`${t('下書きの添付ファイル')}: ${names.join(', ')}（${t('再選択してください')}）`, true);
+      });
       updatePostFormState();
       openComposerFullscreen();
     }
@@ -3979,8 +4122,81 @@ function setupInfiniteScroll() {
   }
 }
 
+export function appendSavedComment(list: HTMLElement, comment: CommentViewModel, onDelete: () => Promise<void>, onReply: (scope: ParentNode) => void): void {
+  const thread = document.createElement('div');
+  thread.className = 'comment-thread';
+  thread.innerHTML = renderComment(toRenderComment(comment), toRenderProfile(getState('userProfile')));
+  const parent = comment.parentId
+    ? list.querySelector(`.comment[data-comment-id="${CSS.escape(comment.parentId)}"]`)?.parentElement
+    : null;
+  if (parent) {
+    let replies = parent.querySelector<HTMLElement>(':scope > .comment-replies');
+    if (!replies) {
+      replies = document.createElement('div');
+      replies.className = 'comment-replies';
+      parent.append(replies);
+    }
+    replies.append(thread);
+  } else {
+    list.querySelector(':scope > .empty-state, :scope > .no-comments')?.remove();
+    list.append(thread);
+  }
+  setupCommentLikeButtons(thread);
+  setupCommentEditButtons(thread, (_id, text) => { comment.text = text; });
+  setupCommentDeleteButtons(thread, onDelete);
+  onReply(thread);
+}
+
+function bindCommentMediaImages(container: HTMLElement) {
+  const viewer = getState('user');
+  container.querySelectorAll<HTMLImageElement>('img[data-comment-media]').forEach(image => {
+    const url = image.dataset.commentMedia || '';
+    if (image.dataset.commentMediaBound === 'true') return;
+    image.dataset.commentMediaBound = 'true';
+    if (!/^\/media\/comment-media\/[A-Za-z0-9_./-]+$/.test(url)) return;
+    if (!viewer) {
+      image.src = url;
+      return;
+    }
+    const user = auth.currentUser;
+    if (!user || user.uid !== viewer.uid) return;
+    void user.getIdToken().then(token => fetch(url, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' }))
+      .then(response => {
+        if (!response.ok) throw new Error('comment_media_unavailable');
+        return response.blob();
+      }).then(blob => {
+        if (!image.isConnected || auth.currentUser?.uid !== user.uid) return;
+        const objectURL = URL.createObjectURL(blob);
+        image.addEventListener('load', () => URL.revokeObjectURL(objectURL), { once: true });
+        image.addEventListener('error', () => URL.revokeObjectURL(objectURL), { once: true });
+        image.src = objectURL;
+      }).catch(() => { if (image.isConnected) image.alt = t('画像を読み込めませんでした'); });
+  });
+}
+
 export function setupCommentLikeButtons(container: HTMLElement | null): void {
   if (!container) return;
+  const viewer = getState('user');
+  bindCommentMediaImages(container);
+  container.querySelectorAll<HTMLButtonElement>('[data-action="repost-comment"]').forEach(button => {
+    button.addEventListener('click', () => {
+      const { postId, commentId } = button.dataset;
+      if (!viewer || !postId || !commentId) return;
+      openPostActionMenu(button, 'comment-repost-actions', [
+        { action: 'repost', icon: '↪', label: 'リポスト／取り消し' },
+        { action: 'quote', icon: '❞', label: t('引用リポスト') },
+      ], async action => {
+        if (action === 'quote') return openQuoteRepostModal(postId, commentId);
+        button.disabled = true;
+        try {
+          const active = await toggleCommentRepost(postId, commentId, viewer.uid);
+          button.classList.toggle('reposted', active);
+          showAppToast(active ? t('リポストしました') : t('リポストを取り消す'), 'success');
+        } catch (error) { showAppToast(getFirebaseErrorMessage(error), 'error'); }
+        finally { button.disabled = false; }
+      });
+    });
+  });
   container.querySelectorAll<AppDomElement>('[data-action="like-comment"]').forEach(btn => {
     btn.addEventListener('click', async () => {
       const currentUser = getState('user');
@@ -4286,11 +4502,10 @@ async function openCommentModal(postId: string, postData: FeedPostViewModel | nu
   let post = postData || feedState.posts.find(p => p.id === postId);
   if (!post) {
     try {
-      const snap = await getDoc(doc(db, 'posts', postId));
-      if (snap.exists()) {
-        const data = snap.data();
-        const author = await getDisplayUserProfile(data.userId);
-        post = { id: snap.id, ...data, author };
+      const record = await getPostById(postId);
+      if (record) {
+        const author = await getDisplayUserProfile(record.userId || '');
+        post = { ...record, author };
       }
     } catch (e) {
       return;
@@ -4331,6 +4546,7 @@ async function openCommentModal(postId: string, postData: FeedPostViewModel | nu
         const input = getEl('comment-input');
         const commentName = btn.closest('.comment')?.querySelector('.comment-name')?.textContent || '';
         replyToCommentId = btn.dataset.commentId || null;
+        input?.dispatchEvent(new Event('connect-comment-parent'));
         if (input) {
           input.focus();
           input.placeholder = `@${commentName}${t('に返信...')}`;
@@ -4351,6 +4567,7 @@ async function openCommentModal(postId: string, postData: FeedPostViewModel | nu
     : renderCommentThread(initialEnriched);
 
   const modalContent = `
+    <div class="comment-modal-scroll">
     <div class="comment-modal-post">
       <div class="comment-modal-post-author">
         ${createAvatarHTML(toRenderProfile(post.author), 32)}
@@ -4362,6 +4579,7 @@ async function openCommentModal(postId: string, postData: FeedPostViewModel | nu
       ${commentsHtml}
     </div>
     <button type="button" class="btn btn-secondary btn-sm comments-load-more ${hasMoreComments ? '' : 'hidden'}" id="comments-load-more">${t('さらにコメントを読み込む')}</button>
+    </div>
     <div class="comment-input-area">
       <div class="replying-to hidden" id="replying-to">
         <span id="replying-to-text"></span>
@@ -4369,7 +4587,7 @@ async function openCommentModal(postId: string, postData: FeedPostViewModel | nu
       </div>
       <textarea class="comment-input" id="comment-input" placeholder="${t('コメントを書く...')}" rows="2" maxlength="500"></textarea>
       <div class="comment-input-tools">
-        <input type="file" id="comment-file-input" accept="*/*" style="display:none">
+        <input type="file" id="comment-file-input" accept="*/*" multiple style="display:none">
         <button class="btn-icon comment-attach-btn" id="comment-btn-file" type="button" title="${t('ファイルを添付')}" aria-label="${t('ファイルを添付')}"><span>＋</span><span>${t('添付')}</span></button>
         <div id="comment-media-preview" class="comment-media-preview hidden"></div>
         <button class="btn btn-primary comment-submit-btn" id="comment-submit" data-post-id="${postId}">${t('送信')}</button>
@@ -4384,11 +4602,19 @@ async function openCommentModal(postId: string, postData: FeedPostViewModel | nu
   const overlay = getEl('modal-overlay');
   const closeBtn = getEl('modal-close');
 
+  const viewport = window.visualViewport;
+  const resize = () => {
+    overlay.style.setProperty('--comment-viewport-height', `${Math.max(180, (viewport?.height || window.innerHeight) - 20)}px`);
+    overlay.style.height = `${viewport?.height || window.innerHeight}px`;
+    overlay.style.top = `${viewport?.offsetTop || 0}px`;
+  };
+  viewport?.addEventListener('resize', resize);
+  viewport?.addEventListener('scroll', resize);
+  resize();
   const closeModal = () => {
-    if (commentPreviewUrl) {
-      URL.revokeObjectURL(commentPreviewUrl);
-      commentPreviewUrl = '';
-    }
+    viewport?.removeEventListener('resize', resize);
+    viewport?.removeEventListener('scroll', resize);
+    clearCommentComposer?.();
     if (overlay && document.body.contains(overlay)) overlay.remove();
     document.body.classList.remove('comment-modal-open');
   };
@@ -4398,149 +4624,34 @@ async function openCommentModal(postId: string, postData: FeedPostViewModel | nu
     if (e.target === overlay) closeModal();
   });
 
-  // コメント投稿
-  const commentInput = getEl('comment-input');
-  const commentSubmit = getEl('comment-submit');
-  const commentFileInput = getEl('comment-file-input');
-  const commentMediaPreview = getEl('comment-media-preview');
-  let commentSelectedFile: File | null = null;
-  let commentPreviewUrl = '';
   let replyToCommentId: string | null = null;
-
-  getEl('comment-btn-file')?.addEventListener('click', () => commentFileInput?.click());
-
-  commentFileInput?.addEventListener('change', () => {
-    const file = commentFileInput.files[0];
-    if (!file) return;
-    if (!validateUploadFile(file, commentFileInput)) return;
-    commentSelectedFile = file;
-    if (commentPreviewUrl) URL.revokeObjectURL(commentPreviewUrl);
-    commentPreviewUrl = URL.createObjectURL(file);
-    if (isVideoFile(file)) {
-      commentMediaPreview.innerHTML = `<div class="preview-item"><video src="${commentPreviewUrl}" controls preload="none" playsinline></video><button class="preview-remove-btn">✕</button></div>`;
-      commentMediaPreview.classList.remove('hidden');
-      return;
-    }
-    if (isAudioFile(file)) {
-      commentMediaPreview.innerHTML = `<div class="preview-item preview-file"><span class="preview-file-icon">♫</span><span class="preview-file-name">${escapeHtml(file.name)}</span><audio src="${commentPreviewUrl}" controls preload="none"></audio><button class="preview-remove-btn">✕</button></div>`;
-      commentMediaPreview.classList.remove('hidden');
-      return;
-    }
-    if (isImageFile(file)) {
-      commentMediaPreview.innerHTML = `<div class="preview-item"><img src="${escapeHtml(commentPreviewUrl)}" alt="" decoding="async"><button class="preview-remove-btn">✕</button></div>`;
-      commentMediaPreview.classList.remove('hidden');
-      return;
-    }
-    commentMediaPreview.innerHTML = `<div class="preview-item preview-file"><span class="preview-file-icon">＋</span><span class="preview-file-name">${escapeHtml(file.name)}</span><button class="preview-remove-btn">✕</button></div>`;
-    commentMediaPreview.classList.remove('hidden');
-  });
-
-  commentMediaPreview?.addEventListener('click', (e) => {
-    if (e.target instanceof Element && e.target.classList.contains('preview-remove-btn')) {
-      commentSelectedFile = null;
-      if (commentPreviewUrl) {
-        URL.revokeObjectURL(commentPreviewUrl);
-        commentPreviewUrl = '';
-      }
-      commentFileInput.value = '';
-      commentMediaPreview.classList.add('hidden');
-      commentMediaPreview.innerHTML = '';
-    }
-  });
-
-  commentSubmit.addEventListener('click', async () => {
-    const currentUser = getState('user');
-    if (!currentUser || (!commentInput.value.trim() && !commentSelectedFile)) return;
-    const text = commentInput.value.trim();
-    commentSubmit.disabled = true;
-    commentSubmit.textContent = t('送信中...');
-
-    try {
-      let imageURL = '';
-      let videoURL = '';
-      let audioURL = '';
-      let fileURL = '';
-      let fileName = '';
-      let attachments: Attachment[] = [];
-      if (commentSelectedFile) {
-        const ext = commentSelectedFile.name.split('.').pop() || 'file';
-        const path = `comments/${currentUser.uid}/${Date.now()}_${Math.random().toString(36).slice(2)}.${ext}`;
-        const attachment = await uploadAttachmentFile(commentSelectedFile, path, () => {});
-        const url = attachment.url;
-        attachments = [attachment];
-        if (attachment.kind === 'image') {
-          imageURL = url;
-        } else if (attachment.kind === 'video') {
-          videoURL = url;
-        } else if (attachment.kind === 'audio') {
-          audioURL = url;
-          fileURL = url;
-          fileName = attachment.name;
-        } else {
-          fileURL = url;
-          fileName = attachment.name;
-        }
-      }
-      const wasReply = !!replyToCommentId;
-      const replyTarget = replyToCommentId ? loadedComments.find(comment => comment.id === replyToCommentId) : null;
-      const createdComment = await addComment({
-        postId,
-        userId: currentUser.uid,
-        text,
-        attachments,
-        imageURL,
-        videoURL,
-        audioURL,
-        fileURL,
-        fileName,
-        parentId: replyToCommentId,
-      });
-      replyToCommentId = null;
-      commentInput.value = '';
-      commentInput.placeholder = t('コメントを書く...');
-      commentSelectedFile = null;
-      if (commentPreviewUrl) {
-        URL.revokeObjectURL(commentPreviewUrl);
-        commentPreviewUrl = '';
-      }
-      if (commentFileInput) commentFileInput.value = '';
-      if (commentMediaPreview) {
-        commentMediaPreview.classList.add('hidden');
-        commentMediaPreview.innerHTML = '';
-      }
-      getEl('replying-to')?.classList.add('hidden');
-      // 通知
-      const notificationUserId = wasReply && replyTarget?.userId ? replyTarget.userId : post.userId;
-      if (notificationUserId !== currentUser.uid) {
-        await createNotification({
-          userId: notificationUserId,
-          type: wasReply ? 'reply' : 'comment',
-          fromUserId: currentUser.uid,
-          postId,
-          commentId: createdComment.id,
-          eventId: createdComment.id,
-          context: text.slice(0, 80),
-        });
-      }
-      await notifyMentions(text, currentUser.uid, postId, [post.userId, notificationUserId], createdComment.id);
-      const existingCommentIds = new Set(loadedComments.map(comment => comment.id));
-      if (!existingCommentIds.has(createdComment.id)) loadedComments = [...loadedComments, createdComment];
-      await renderLoadedComments();
-    } catch (e) {
-      alert(t('コメント投稿に失敗しました'));
-    } finally {
-      if (commentSubmit && document.body.contains(commentSubmit)) {
-        commentSubmit.disabled = false;
-        commentSubmit.textContent = t('送信');
-      }
-    }
-  });
+  const clearCommentComposer = currentUser ? bindCommentComposer({
+    input: overlay.querySelector<HTMLTextAreaElement>('#comment-input')!,
+    picker: overlay.querySelector<HTMLInputElement>('#comment-file-input')!,
+    attach: overlay.querySelector<HTMLButtonElement>('#comment-btn-file')!,
+    preview: overlay.querySelector<HTMLElement>('#comment-media-preview')!,
+    submit: overlay.querySelector<HTMLButtonElement>('#comment-submit')!,
+    postId, authorId: currentUser.uid, postAuthorId: post.userId || '',
+    getParent: () => replyToCommentId ? { id: replyToCommentId, userId: loadedComments.find(comment => comment.id === replyToCommentId)?.userId } : undefined,
+    restoreParent: parent => {
+      replyToCommentId = parent.id;
+      const label = getEl('replying-to-text');
+      if (label) label.textContent = t('返信');
+      getEl('replying-to')?.classList.remove('hidden');
+    },
+    onSaved: (comment) => {
+      if (!overlay.isConnected) return;
+      loadedComments = [...loadedComments, comment];
+      getEl('cancel-reply')?.click();
+      appendSavedComment(getEl('comments-list'), comment, async () => { closeModal(); await openCommentModal(postId); }, bindCommentReplyButtons);
+    },
+    onError: message => showAppToast(message, 'error'),
+  }) : undefined;
 
   getEl('comments-load-more')?.addEventListener('click', async () => {
     const button = getEl('comments-load-more') as HTMLButtonElement | null;
     if (!button || !hasMoreComments || !commentsCursor || button.disabled) return;
     button.disabled = true;
-    button.textContent = t('読み込み中...');
     try {
       const nextPage = await getCommentsPage(postId, 30, commentsCursor);
       const existingCommentIds = new Set(loadedComments.map(comment => comment.id));
@@ -4561,6 +4672,7 @@ async function openCommentModal(postId: string, postData: FeedPostViewModel | nu
   getEl('cancel-reply')?.addEventListener('click', () => {
     replyToCommentId = null;
     const commentInput = getEl('comment-input');
+    commentInput?.dispatchEvent(new Event('connect-comment-parent'));
     if (commentInput) commentInput.placeholder = t('コメントを書く...');
     getEl('replying-to')?.classList.add('hidden');
   });

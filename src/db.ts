@@ -4,12 +4,12 @@ import {
   serverTimestamp, increment, arrayUnion,
   writeBatch, onSnapshot, getCountFromServer, getDocFromServer, Timestamp, runTransaction,
 } from 'firebase/firestore';
-import type { DocumentSnapshot, FieldValue, FirestoreData, QueryConstraint, QueryDocumentSnapshot } from 'firebase/firestore';
+import type { DocumentSnapshot, FieldValue, FirestoreData, QueryConstraint, QueryDocumentSnapshot, QuerySnapshot } from 'firebase/firestore';
 import { app, auth, db } from './firebase.ts';
 import { ACTIVE_NOTIFICATION_TYPES, isActiveNotificationType, shouldCreateNotification } from './notificationDomain.ts';
 import { extractHashtagKeys } from './searchDomain.ts';
 import { generateAvatarColor } from './utils.ts';
-import { createAttachmentRecord, createImagePreviewFile, readAttachmentMetadata, resolveAttachmentMimeType, sanitizeAttachments } from './attachments.ts';
+import { createAttachmentRecord, prepareImageAttachment, readAttachmentMetadata, resolveAttachmentMimeType, sanitizeAttachments, sniffAttachmentMimeType, uploadAttachmentsInOrder } from './attachments.ts';
 import type {
   Attachment,
   PostContentKind,
@@ -65,7 +65,6 @@ type BookmarkRecord = FirestoreData & { id: string; postId?: string; userId?: st
 type NotificationRecord = FirestoreData & { id: string; userId?: string; type?: string; fromUserId?: string; fromUser?: UserProfileRecord | null; fromUserDisplayName?: string; fromUserUsername?: string; fromUserPhotoURL?: string; fromUserAvatarColor?: string; eventId?: string; postId?: string; commentId?: string; storyId?: string; conversationId?: string; messageId?: string; threadId?: string; context?: string; deepLink?: string; read?: boolean; createdAt?: TimestampLike | FieldValue };
 type CommentRecord = FirestoreData & { id: string; postId?: string; userId?: string; text?: string; parentId?: string | null; createdAt?: unknown };
 type FriendshipRecord = FirestoreData & { id: string; userId?: string; friendId?: string; requester?: string; status?: string; requestEventId?: string; acceptEventId?: string; eventId?: string; createdAt?: TimestampLike | FieldValue; updatedAt?: TimestampLike | FieldValue };
-type FriendQrPayload = { app?: string; type?: string; uid?: string; token?: string; exp?: number | string };
 
 type UserProfileRecord = FirestoreData & {
   id: string;
@@ -91,8 +90,6 @@ type UserProfileRecord = FirestoreData & {
   avatarColor?: string;
   friendsCount?: number;
   postsCount?: number;
-  friendQrToken?: string;
-  friendQrExpiresAt?: TimestampLike;
   createdAt?: TimestampLike | FieldValue;
   updatedAt?: TimestampLike | FieldValue;
 };
@@ -137,6 +134,7 @@ type PostRecord = FirestoreData & {
   authorPhotoURL?: string;
   authorAvatarColor?: string;
   quotedPostId?: string;
+  quotedCommentId?: string;
   quotedPost?: PostRecord | FirestoreData | null;
   quotePostId?: string;
   poll?: PostPoll | null;
@@ -150,6 +148,7 @@ type PostRecord = FirestoreData & {
   createdAt?: TimestampLike | FieldValue;
   updatedAt?: TimestampLike | FieldValue;
   scheduledAt?: TimestampLike | FieldValue;
+  publishedAt?: TimestampLike | FieldValue | null;
 };
 
 type StoryRecord = FirestoreData & {
@@ -198,6 +197,7 @@ type CreatePostInput = {
   threadIndex?: number | string | null;
   threadCount?: number | string | null;
   quotedPostId?: string;
+  quotedCommentId?: string;
   quotedPost?: PostRecord | FirestoreData | null;
   visibility?: Visibility | string;
   scheduledAt?: TimestampLike | FieldValue;
@@ -208,7 +208,7 @@ type CreatePostInput = {
   } | null;
 };
 
-type CreateQuotePostInput = {
+type CreateQuotePostInput = CreatePostInput & {
   userId: string;
   text?: string;
   quotedPostId: string;
@@ -231,6 +231,7 @@ type UpdatePostInput = {
 };
 
 type CreateCommentInput = {
+  id?: string;
   postId: string;
   userId: string;
   text?: string;
@@ -818,19 +819,19 @@ export function parseMentions(text: string): string[] {
 /** Upload post/story attachments through the authenticated R2 media route. */
 export async function uploadFile(file: UploadableFile, path: string, onProgress: ProgressHandler | null = null): Promise<string> {
   if (/^(?:dm|messages|chat)\//i.test(path)) throw new Error('DM attachments are no longer supported');
-  const postUpload = /^posts\/([A-Za-z0-9_-]{1,160})\//.exec(path);
+  const postUpload = /^(?:posts|comment-media)\/([A-Za-z0-9_-]{1,160})\//.exec(path);
   if (postUpload && auth.currentUser?.uid !== postUpload[1]) throw new Error('media_upload_owner_mismatch');
   if (!postUpload) {
     const { getStorage, ref, uploadBytes, uploadBytesResumable, getDownloadURL } = await import('firebase/storage');
     const storageRef = ref(getStorage(app), path);
     if (onProgress) {
-      const task = uploadBytesResumable(storageRef, file, { contentType: file.type || 'application/octet-stream' });
+      const task = uploadBytesResumable(storageRef, file, { contentType: resolveAttachmentMimeType(file) });
       const snapshot = await new Promise((resolve, reject) => {
         task.on('state_changed', snap => onProgress(snap.totalBytes ? (snap.bytesTransferred / snap.totalBytes) * 100 : 0, snap), reject, () => resolve(task.snapshot));
       });
       return getDownloadURL((snapshot as typeof task.snapshot).ref);
     }
-    const snapshot = await uploadBytes(storageRef, file, { contentType: file.type || 'application/octet-stream' });
+    const snapshot = await uploadBytes(storageRef, file, { contentType: resolveAttachmentMimeType(file) });
     return getDownloadURL(snapshot.ref);
   }
   if (!auth.currentUser) throw new Error('authentication_required');
@@ -855,13 +856,14 @@ export async function deleteAttachmentFiles(attachments: Attachment[] = [], extr
   const { getStorage, ref, deleteObject } = await import('firebase/storage');
   const storage = getStorage(app);
   const results = await Promise.allSettled(entries.map(async (path) => {
-    if (/^(?:posts|stories|profiles)\/[A-Za-z0-9_-]{1,160}\//.test(path) && auth.currentUser) {
+    if (/^(?:posts|stories|profiles|comment-media)\/[A-Za-z0-9_-]{1,160}\//.test(path) && auth.currentUser) {
       const token = await auth.currentUser.getIdToken();
       const response = await fetch(mediaEndpoint(path), { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });
       if (!response.ok) throw new Error(`r2_media_delete_failed_${response.status}`);
       const result = await response.json().catch((): null => null) as { deleted?: unknown } | null;
       if (result?.deleted === true) return;
     }
+    if (path.startsWith('comment-media/')) return;
     // Older records can still point to Firebase objects; keep their cleanup path.
     await deleteObject(ref(storage, path));
   }));
@@ -870,21 +872,53 @@ export async function deleteAttachmentFiles(attachments: Attachment[] = [], extr
   });
 }
 
-export async function uploadAttachmentFile(file: File, path: string, onProgress: ProgressHandler | null = null): Promise<Attachment> {
-  const metadata = await readAttachmentMetadata(file).catch((): Partial<Attachment> => ({}));
-  const url = await uploadFile(file, path, onProgress);
-  let previewUrl = '';
-  let previewStoragePath = '';
-  const isAnimatedGif = resolveAttachmentMimeType(file) === 'image/gif';
-  const previewFile = isAnimatedGif ? null : await createImagePreviewFile(file).catch((): File | null => null);
-  if (previewFile) {
-    previewStoragePath = createPreviewStoragePath(path);
-    previewUrl = await uploadFile(previewFile, previewStoragePath).catch(() => {
-      previewStoragePath = '';
-      return '';
-    });
+const attachmentPreparation = new WeakMap<File, ReturnType<typeof prepareAttachment>>();
+
+async function prepareAttachment(file: File, createPreview: boolean) {
+  const started = performance.now();
+  const mime = await sniffAttachmentMimeType(file);
+  const { metadata, preview } = createPreview && mime.startsWith('image/') && mime !== 'image/gif'
+    ? await prepareImageAttachment(file).catch((): { metadata: Partial<Attachment>; preview: File | null } => ({ metadata: {}, preview: null }))
+    : { metadata: await readAttachmentMetadata(file).catch((): Partial<Attachment> => ({})), preview: null };
+  performance.measure('connect:media:prepare', { start: started, end: performance.now() });
+  return { metadata, preview };
+}
+
+export function prepareAttachmentFile(file: File, createPreview = true) {
+  let prepared = attachmentPreparation.get(file);
+  if (!prepared) {
+    prepared = prepareAttachment(file, createPreview);
+    attachmentPreparation.set(file, prepared);
   }
-  return createAttachmentRecord(file, url, { ...metadata, storagePath: path, previewUrl, previewStoragePath });
+  return prepared;
+}
+
+export async function uploadAttachmentFile(file: File, path: string, onProgress: ProgressHandler | null = null): Promise<Attachment> {
+  await sniffAttachmentMimeType(file);
+  const shouldPreview = !path.startsWith('comment-media/');
+  const preparation = prepareAttachmentFile(file, shouldPreview);
+  const started = performance.now();
+  const previewPath = shouldPreview ? createPreviewStoragePath(path) : '';
+  const [originalResult, previewResult] = await Promise.allSettled([
+    uploadFile(file, path, onProgress),
+    preparation.then(({ preview }) => preview && previewPath ? uploadFile(preview, previewPath) : ''),
+  ]);
+  const { metadata, preview } = await preparation;
+  performance.measure('connect:media:upload', { start: started, end: performance.now() });
+  if (originalResult.status === 'rejected') {
+    await deleteAttachmentFiles([], [path, previewPath]);
+    throw originalResult.reason;
+  }
+  const previewUrl = previewResult.status === 'fulfilled' ? previewResult.value : '';
+  if (!previewUrl && preview && previewPath) void deleteAttachmentFiles([], [previewPath]);
+  return createAttachmentRecord(file, originalResult.value, { ...metadata, storagePath: path, previewUrl, previewStoragePath: previewUrl ? previewPath : '' });
+}
+
+export function uploadComposerAttachments(
+  files: File[],
+  upload: (file: File, index: number) => Promise<Attachment>,
+): Promise<Attachment[]> {
+  return uploadAttachmentsInOrder(files, upload, deleteAttachmentFiles);
 }
 
 // ============================================================
@@ -1078,13 +1112,14 @@ export async function reactToStory(storyId: string, senderId: string, reactionTy
 /**
  * 新規投稿を作成（ハッシュタグ・投票対応）
  */
-export async function createPost(data: CreatePostInput): Promise<PostRecord> {
-  const postRef = collection(db, 'posts');
+function buildPostWrite(data: CreatePostInput) {
   const postText = String(data.text || '');
   if (Array.from(postText).length > 1000) throw new Error('投稿本文は1000文字以内で入力してください');
   const hashtags = parseHashtags(postText);
   const mentions = parseMentions(data.text || '');
   const scheduledAt = data.scheduledAt || null;
+  const isScheduled = Boolean(scheduledAt);
+  if (isScheduled && toMillis(scheduledAt) <= Date.now()) throw new Error('未来の日時を指定してください');
   const post: WriteData & { poll?: PostPoll | null } = {
     userId: data.userId,
     text: postText,
@@ -1097,11 +1132,13 @@ export async function createPost(data: CreatePostInput): Promise<PostRecord> {
     threadIndex: Number.isFinite(Number(data.threadIndex)) ? Number(data.threadIndex) : null,
     threadCount: Number.isFinite(Number(data.threadCount)) ? Number(data.threadCount) : null,
     quotedPostId: data.quotedPostId || '',
-    quotedPost: data.quotedPost || null,
+    quotedCommentId: data.quotedCommentId || '',
+    quotedPost: null,
     hashtags,
     mentions,
     visibility: ['public', 'friends', 'private'].includes(data.visibility) ? data.visibility : 'public',
     scheduledAt,
+    publishedAt: isScheduled ? null : serverTimestamp(),
     editedAt: null as null,
     editHistory: [] as WriteData[],
     viewCount: 0,
@@ -1122,40 +1159,137 @@ export async function createPost(data: CreatePostInput): Promise<PostRecord> {
     };
   }
 
-  const docRef = await addDoc(postRef, post);
-
-  return { id: docRef.id, ...post } as PostRecord;
+  return { post, isScheduled };
 }
 
-export async function createQuotePost({ userId, text = '', quotedPostId, imageURLs = [], attachments = [], videoURL = '', visibility = 'public', scheduledAt = null }: CreateQuotePostInput): Promise<PostRecord> {
-  if (!userId || !quotedPostId) throw new Error('引用元の投稿が見つかりません');
-  const original = await getPostById(quotedPostId);
-  if (!original) throw new Error('引用元の投稿が見つかりません');
-  const quotedPost = {
-    id: original.id,
-    userId: original.userId || '',
-    text: original.text || '',
-    imageURLs: original.imageURLs || (original.imageURL ? [original.imageURL] : []),
-    videoURL: original.videoURL || '',
-    createdAt: original.createdAt || null,
-  };
-  const post = await createPost({ userId, text, imageURLs, attachments, videoURL, quotedPostId, quotedPost, visibility, scheduledAt });
-  const eventId = `quote-repost:${post.id}`;
-  await updateDoc(doc(db, 'posts', quotedPostId), { repostsCount: increment(1) }).catch((): void => {});
-  await setDoc(doc(db, 'reposts', userId + '_' + quotedPostId), {
-    postId: quotedPostId,
-    userId,
-    quotePostId: post.id,
-    eventId,
-    type: 'quote',
-    createdAt: serverTimestamp(),
-  }, { merge: true }).catch((): void => {});
-  return post;
+async function recoverPostThread(inputs: CreatePostInput[], requestId: string): Promise<PostRecord[] | null> {
+  try {
+    const found = await Promise.all(inputs.map(async (input, index) => {
+      const id = `${requestId}-${index}`;
+      const published = await getDocFromServer(doc(db, 'posts', id));
+      const snapshot = !published.exists() && input.scheduledAt
+        ? await getDocFromServer(doc(db, 'scheduledPosts', id)) : published;
+      return snapshot.exists() && snapshot.data().userId === input.userId ? toPostRecord(snapshot.data(), id) : null;
+    }));
+    return found.every((post): post is PostRecord => Boolean(post)) ? found : null;
+  } catch { return null; }
+}
+
+export async function createPostThread(inputs: CreatePostInput[], requestId?: string): Promise<PostRecord[]> {
+  if (requestId && !/^[A-Za-z0-9_-]{1,120}$/.test(requestId)) throw new Error('invalid_post_request_id');
+  try {
+    const prepared = inputs.map((input, index) => {
+      const { post, isScheduled } = buildPostWrite(input);
+      const collectionName = isScheduled ? 'scheduledPosts' : 'posts';
+      const ref = requestId ? doc(db, collectionName, `${requestId}-${index}`) : doc(collection(db, collectionName));
+      return { ref, post, isScheduled };
+    });
+    const batch = writeBatch(db);
+    prepared.forEach(({ ref, post }) => batch.set(ref, post));
+    const started = performance.now();
+    await batch.commit();
+    performance.measure('connect:post:save', { start: started, end: performance.now() });
+    const now = Timestamp.now();
+    return prepared.map(({ ref, post, isScheduled }) => ({
+      ...post, id: ref.id, createdAt: now, publishedAt: isScheduled ? null : now,
+    } as PostRecord));
+  } catch (error) {
+    if (requestId) {
+      const existing = await recoverPostThread(inputs, requestId);
+      if (existing) return existing;
+    }
+    throw error;
+  }
+}
+
+export async function createPost(data: CreatePostInput): Promise<PostRecord> {
+  return (await createPostThread([data]))[0];
+}
+
+export async function getQuoteSource(postId: string, commentId = ''): Promise<PostRecord | null> {
+  const [original] = await getPostsByIds([postId]);
+  if (!original) return null;
+  if (original.deletedAt || original.moderationStatus === 'removed' || !isPublishedPost(original) || (original.visibility || 'public') !== 'public') return null;
+  if (!commentId) return original;
+  const snapshot = await getDocFromServer(doc(db, 'comments', commentId));
+  if (!snapshot.exists()) return null;
+  const comment = snapshot.data();
+  if (comment.postId !== postId || comment.deletedAt) return null;
+  return {
+    id: postId, userId: stringValue(comment.userId), text: stringValue(comment.text),
+    createdAt: comment.createdAt, attachments: sanitizeAttachments(comment.attachments),
+    imageURLs: comment.imageURL ? [stringValue(comment.imageURL)] : stringArray(comment.imageURLs),
+    videoURL: stringValue(comment.videoURL),
+  } as PostRecord;
+}
+
+export async function createQuoteThread(data: CreateQuotePostInput, thread: CreatePostInput[] = [], requestId?: string): Promise<PostRecord[]> {
+  const original = await getQuoteSource(data.quotedPostId, data.quotedCommentId).catch((): null => null);
+  if (!original) {
+    const recovered = requestId ? await recoverPostThread([data, ...thread], requestId) : null;
+    if (recovered) return recovered;
+    throw new Error('引用元を閲覧できません');
+  }
+  const [quote, ...rest] = await createPostThread([data, ...thread], requestId);
+  return [{ ...quote, quotedPost: original }, ...rest];
+}
+
+export async function createQuotePost(data: CreateQuotePostInput, requestId?: string): Promise<PostRecord> {
+  return (await createQuoteThread(data, [], requestId))[0];
+}
+
+export async function toggleCommentRepost(postId: string, commentId: string, userId: string): Promise<boolean> {
+  const postRef = doc(db, 'posts', `comment-repost_${userId}_${commentId}`);
+  const original = await getQuoteSource(postId, commentId);
+  return runTransaction(db, async transaction => {
+    const existing = await transaction.get(postRef);
+    if (existing.exists()) {
+      if (existing.data().userId !== userId) throw new Error('permission_denied');
+      transaction.delete(postRef);
+      return false;
+    }
+    if (!original) throw new Error('リポスト元を閲覧できません');
+    transaction.set(postRef, {
+      userId, text: '', contentType: 'user', quotedPostId: postId, quotedCommentId: commentId,
+      visibility: 'public', createdAt: serverTimestamp(), publishedAt: serverTimestamp(),
+    });
+    return true;
+  });
+}
+
+export async function getScheduledPosts(userId: string): Promise<PostRecord[]> {
+  if (auth.currentUser?.uid !== userId) return [];
+  const [pending, legacy] = await Promise.all([
+    getDocs(query(collection(db, 'scheduledPosts'), where('userId', '==', userId))),
+    getDocs(query(collection(db, 'posts'), where('userId', '==', userId))),
+  ]);
+  const records = [...pending.docs, ...legacy.docs].map(snapshot => toPostRecord(snapshot.data(), snapshot.id));
+  return records.filter(post => !post.deletedAt && !isPublishedPost(post))
+    .sort((a, b) => toMillis(a.scheduledAt) - toMillis(b.scheduledAt));
+}
+
+export async function cancelScheduledPost(postId: string, userId: string): Promise<void> {
+  const pendingRef = doc(db, 'scheduledPosts', postId);
+  const publicRef = doc(db, 'posts', postId);
+  const attachments = await runTransaction(db, async transaction => {
+    const pending = await transaction.get(pendingRef);
+    const snapshot = pending.exists() ? pending : await transaction.get(publicRef);
+    const data = snapshot.data();
+    if (!data || data.userId !== userId || isPublishedPost(data)) throw new Error('予約投稿は既に公開または取り消されています');
+    transaction.delete(snapshot.ref);
+    return sanitizeAttachments(data.attachments);
+  });
+  await deleteAttachmentFiles(attachments);
 }
 
 export async function updatePost(postId: string, userId: string, data: UpdatePostInput = {}): Promise<PostRecord> {
-  const postRef = doc(db, 'posts', postId);
-  const snap = await getDoc(postRef);
+  let postRef = doc(db, 'posts', postId);
+  let snap = await getDoc(postRef);
+  const isQueued = !snap.exists();
+  if (isQueued) {
+    postRef = doc(db, 'scheduledPosts', postId);
+    snap = await getDoc(postRef);
+  }
   if (!snap.exists()) throw new Error('投稿が見つかりません');
   const current = snap.data();
   if (current.userId !== userId) throw new Error('編集権限がありません');
@@ -1175,6 +1309,10 @@ export async function updatePost(postId: string, userId: string, data: UpdatePos
   const nextAttachments = Array.isArray(data.attachments)
     ? sanitizeAttachments(data.attachments)
     : sanitizeAttachments(current.attachments);
+  const canReschedule = isQueued || (current.publishedAt === undefined && toMillis(current.scheduledAt) > Date.now());
+  if (data.scheduledAt !== undefined && canReschedule && toMillis(data.scheduledAt) <= Date.now()) {
+    throw new Error('予約日時には未来の日時を指定してください');
+  }
   const patch = {
     ...(data.contentType && ['user', 'news', 'advertisement', 'system', 'unclassified'].includes(data.contentType) ? { contentType: data.contentType } : {}),
     text: nextText,
@@ -1183,7 +1321,7 @@ export async function updatePost(postId: string, userId: string, data: UpdatePos
     attachments: nextAttachments,
     videoURL: data.videoURL ?? current.videoURL ?? '',
     visibility: ['public', 'friends', 'private'].includes(data.visibility) ? data.visibility : (current.visibility || 'public'),
-    scheduledAt: data.scheduledAt === undefined ? (current.scheduledAt || null) : data.scheduledAt,
+    scheduledAt: !canReschedule || data.scheduledAt === undefined ? (current.scheduledAt || null) : data.scheduledAt,
     hashtags,
     editedAt: serverTimestamp(),
     editHistory: arrayUnion(editEntry),
@@ -1204,7 +1342,8 @@ export async function updatePost(postId: string, userId: string, data: UpdatePos
   return toPostRecord({ ...current, ...patch }, postId);
 }
 
-function isPublishedPost(post: Pick<PostRecord, 'scheduledAt'> | FirestoreData): boolean {
+function isPublishedPost(post: Pick<PostRecord, 'scheduledAt' | 'publishedAt'> | FirestoreData): boolean {
+  if ('publishedAt' in post && post.publishedAt === null) return false;
   const scheduled = toMillis(post.scheduledAt);
   return !scheduled || scheduled <= Date.now();
 }
@@ -1218,22 +1357,33 @@ function canViewPost(post: (Pick<PostRecord, 'scheduledAt' | 'visibility' | 'use
   if (visibility === 'friends') return friendIds.includes(post.userId);
   return false;
 }
-export async function getPostsByIds(postIds: string[], viewerId = '', friendIds: string[] = [], enforceVisibility = false): Promise<PostRecord[]> {
-  const start = perfStart();
-  const ids = [...new Set(postIds.filter(Boolean))];
-  const postMap = new Map<string, PostRecord>();
-  let queryCount = 0;
-  for (const chunk of chunkStrings(ids)) {
-    const snap = await getDocs(query(collection(db, 'posts'), where(documentId(), 'in', chunk))).catch((): null => null);
-    queryCount += 1;
-    snap?.forEach(docSnap => {
-      const data = docSnap.data();
-      if (!data.deletedAt && data.moderationStatus !== 'removed' && (!enforceVisibility || canViewPost(data, viewerId, friendIds))) postMap.set(docSnap.id, toPostRecord(data, docSnap.id));
-    });
+export type ContentCursor = { id: string; seconds: number; nanoseconds: number };
+
+async function readContent(input: Record<string, unknown>): Promise<{ posts?: unknown[]; comments?: unknown[]; cursor?: ContentCursor | null }> {
+  const user = auth.currentUser;
+  const headers = new Headers({ 'Content-Type': 'application/json' });
+  if (user) headers.set('Authorization', `Bearer ${await user.getIdToken()}`);
+  const response = await fetch('/api/content', { method: 'POST', headers, body: JSON.stringify(input), cache: 'no-store' });
+  if (!response.ok) {
+    const error = new Error('投稿の取得に失敗しました') as Error & { status?: number };
+    error.status = response.status;
+    throw error;
   }
-  const posts = postIds.map(id => postMap.get(id)).filter((post): post is PostRecord => Boolean(post));
-  perfDebug('getPostsByIds', { requestedCount: postIds.length, uniqueCount: ids.length, resultCount: posts.length, queryCount, durationMs: Math.round(perfStart() - start) });
-  return posts;
+  return response.json();
+}
+
+export async function getPostsByIds(postIds: string[], _viewerId = '', _friendIds: string[] = [], _enforceVisibility = false): Promise<PostRecord[]> {
+  const uniqueIds = [...new Set(postIds.filter(Boolean))];
+  const batches = [];
+  for (let offset = 0; offset < uniqueIds.length; offset += 100) {
+    batches.push(readContent({ action: 'posts-by-id', ids: uniqueIds.slice(offset, offset + 100) }));
+  }
+  const records = (await Promise.all(batches)).flatMap(result => result.posts || []);
+  const posts = new Map<string, PostRecord>();
+  for (const record of records) {
+    if (isRecord(record) && typeof record.id === 'string') posts.set(record.id, toPostRecord(record, record.id));
+  }
+  return postIds.flatMap(id => posts.has(id) ? [posts.get(id)!] : []);
 }
 
 export type SearchPostPage = {
@@ -1406,7 +1556,7 @@ async function getFeedSignals(userId: string, friendIdsPromise?: Promise<string[
       notifSnap.forEach(n => {
         const data = n.data();
         const fromUserId = stringValue(data.fromUserId);
-        if (['comment', 'reply', 'thread_reply', 'mention'].includes(stringValue(data.type)) && fromUserId && fromUserId !== userId) repliedByUsers.add(fromUserId);
+        if (['comment', 'reply', 'thread_reply'].includes(stringValue(data.type)) && fromUserId && fromUserId !== userId) repliedByUsers.add(fromUserId);
       });
     } catch { /* Signals are optional. */ }
     return { repliedToUsers, repliedByUsers };
@@ -1425,7 +1575,7 @@ async function getFeedSignals(userId: string, friendIdsPromise?: Promise<string[
 
 function scoreRecommendedPost(post: PostRecord, signals: FeedSignals, userId: string, seenPostIds: string[] = []): number {
   const seen = new Set(seenPostIds);
-  let score = recencyScore(post.createdAt);
+  let score = recencyScore(post.publishedAt || post.scheduledAt || post.createdAt);
   const authorId = stringValue(post.userId);
   if (authorId === userId) score += FEED_RECOMMENDATION_WEIGHTS.ownPost;
   if (signals.friends.has(authorId)) score += FEED_RECOMMENDATION_WEIGHTS.friend;
@@ -1448,7 +1598,7 @@ function scoreRecommendedPost(post: PostRecord, signals: FeedSignals, userId: st
  * mode=friends: 関係性の強いユーザー優先
  * mode=recommended: 軽量スコア式推薦
  */
-export async function getFeedPosts(userId: string, cursor: number | DocumentSnapshot | null = 0, pageSize = 10, mode: FeedMode = 'friends', seenPostIds: string[] = []): Promise<FeedResult & { cursor: DocumentSnapshot | null }> {
+export async function getFeedPosts(userId: string, cursor: number | ContentCursor | null = 0, pageSize = 10, mode: FeedMode = 'friends', seenPostIds: string[] = []): Promise<FeedResult & { cursor: ContentCursor | null }> {
   const start = perfStart();
   const trace = getActiveStartupTraceSession();
   const finishTrace = trace?.begin('feed-request', { endpointCategory: 'firestore-feed', retryCount: 0 });
@@ -1474,21 +1624,13 @@ export async function getFeedPosts(userId: string, cursor: number | DocumentSnap
   }
   const userIds = new Set([...friendIds, ...signals.repliedToUsers, ...signals.repliedByUsers, userId]);
 
-  const postsRef = collection(db, 'posts');
   let allPosts: PostRecord[] = [];
-  let lastVisible: DocumentSnapshot | null = null;
+  let lastVisible: ContentCursor | null = null;
   const safePageSize = Math.min(Math.max(Number(pageSize) || 10, 1), 20);
   try {
-    const constraints: QueryConstraint[] = [orderBy('createdAt', 'desc')];
-    if (cursor && typeof cursor === 'object') constraints.push(startAfter(cursor));
-    constraints.push(limit(safePageSize));
-    const q = query(postsRef, ...constraints);
-    const snap = await getDocs(q);
-    lastVisible = snap.docs[snap.docs.length - 1] || null;
-    snap.forEach(doc => {
-      const data = doc.data();
-      if (canViewPost(data, userId, friendIds)) allPosts.push(toPostRecord(data, doc.id));
-    });
+    const page = await readContent({ action: 'feed', cursor: typeof cursor === 'object' ? cursor : null, limit: safePageSize });
+    lastVisible = page.cursor || null;
+    allPosts = (page.posts || []).filter(isRecord).map(data => toPostRecord(data, stringValue(data.id)));
   } catch (e) {
     const info = classifyStartupError(e);
     finishTrace?.('error', { httpStatus: info.httpStatus, errorType: info.kind });
@@ -1513,14 +1655,14 @@ export async function getFeedPosts(userId: string, cursor: number | DocumentSnap
         if ((b.recommendationScore || 0) !== (a.recommendationScore || 0)) {
           return (b.recommendationScore || 0) - (a.recommendationScore || 0);
         }
-        return toMillis(b.createdAt) - toMillis(a.createdAt);
+        return toMillis(b.publishedAt || b.scheduledAt || b.createdAt) - toMillis(a.publishedAt || a.scheduledAt || a.createdAt);
       });
   } else {
     filtered.sort((a, b) => {
       const relA = signals.friends.has(a.userId) ? 2 : 0;
       const relB = signals.friends.has(b.userId) ? 2 : 0;
       if (relA !== relB) return relB - relA;
-      return toMillis(b.createdAt) - toMillis(a.createdAt);
+      return toMillis(b.publishedAt || b.scheduledAt || b.createdAt) - toMillis(a.publishedAt || a.scheduledAt || a.createdAt);
     });
   }
 
@@ -1544,44 +1686,23 @@ export async function getFeedPosts(userId: string, cursor: number | DocumentSnap
  * 特定ユーザーの投稿を取得
  * インデックス不要 - 全件取得＋クライアント側フィルタ
  */
-export async function getUserPosts(uid: string, lastDoc: string | null = null, pageSize: number | 'all' = 10): Promise<{ posts: PostRecord[]; lastDoc: null }> {
-  const postsRef = collection(db, 'posts');
+export async function getUserPosts(uid: string, _viewerId: string | null = null, pageSize: number | 'all' = 10): Promise<{ posts: PostRecord[]; lastDoc: null }> {
+  let cursor: ContentCursor | null = null;
   const posts: PostRecord[] = [];
-  try {
-    const q = pageSize === 'all'
-      ? query(postsRef, where('userId', '==', uid))
-      : query(postsRef, where('userId', '==', uid), limit(Math.min(Math.max(Number(pageSize) || 10, 10), 250)));
-    const snap = await getDocs(q);
-    const viewerId = typeof lastDoc === 'string' ? lastDoc : uid;
-    const friendIds = viewerId ? await getUserFriendIds(viewerId).catch((): string[] => []) : [];
-    snap.forEach(doc => {
-      const data = doc.data();
-      if (canViewPost(data, viewerId, friendIds)) posts.push(toPostRecord(data, doc.id));
-    });
-  } catch (e) {
-    console.error('getUserPosts error:', e);
-    return { posts: [], lastDoc: null };
-  }
-
-  posts.sort((a, b) => {
-    const tA = toMillis(a.createdAt);
-    const tB = toMillis(b.createdAt);
-    return tB - tA;
-  });
-
+  const limit = pageSize === 'all' ? 100 : Math.max(10, Math.min(100, Number(pageSize) || 10));
+  do {
+    const page = await readContent({ action: 'profile-posts', authorId: uid, cursor, limit });
+    for (const record of page.posts || []) {
+      if (isRecord(record) && typeof record.id === 'string') posts.push(toPostRecord(record, record.id));
+    }
+    cursor = page.cursor ?? null;
+  } while (cursor && (pageSize === 'all' || posts.length < pageSize));
+  posts.sort((a, b) => toMillis(b.publishedAt || b.scheduledAt || b.createdAt) - toMillis(a.publishedAt || a.scheduledAt || a.createdAt));
   return { posts: pageSize === 'all' ? posts : posts.slice(0, pageSize), lastDoc: null };
 }
 
 export async function getUserPostCount(uid: string): Promise<number> {
-  try {
-    const postsRef = collection(db, 'posts');
-    const q = query(postsRef, where('userId', '==', uid));
-    const snap = await getCountFromServer(q);
-    return snap.data().count;
-  } catch (e) {
-    console.error('getUserPostCount error:', e);
-    return 0;
-  }
+  return (await getUserPosts(uid, null, 'all')).posts.length;
 }
 
 /**
@@ -1599,10 +1720,16 @@ export async function deletePost(postId: string): Promise<void> {
  * 単一投稿を取得
  */
 export async function getPostById(postId: string): Promise<PostRecord | null> {
-  const snap = await getDoc(doc(db, 'posts', postId));
-  if (!snap.exists()) return null;
-  if (snap.data().deletedAt || snap.data().moderationStatus === 'removed') return null;
-  return toPostRecord(snap.data(), snap.id);
+  const [published] = await getPostsByIds([postId]);
+  if (published) return published;
+  const viewerId = auth.currentUser?.uid;
+  if (!viewerId) return null;
+  const scheduled = await getDoc(doc(db, 'scheduledPosts', postId)).catch((): null => null);
+  if (scheduled?.exists() && scheduled.data().userId === viewerId) return toPostRecord(scheduled.data(), scheduled.id);
+  const legacy = await getDoc(doc(db, 'posts', postId)).catch((): null => null);
+  if (!legacy?.exists()) return null;
+  const post = toPostRecord(legacy.data(), legacy.id);
+  return post.userId === viewerId && !post.deletedAt && post.moderationStatus !== 'removed' && !isPublishedPost(post) ? post : null;
 }
 
 const postMediaURLRequests = new Map<string, Promise<string>>();
@@ -1833,7 +1960,6 @@ export async function getUserBookmarks(userId: string, limitCount = 50): Promise
  * コメントを追加
  */
 export async function addComment(data: CreateCommentInput): Promise<CommentRecord> {
-  const commentsRef = collection(db, 'comments');
   const comment = {
     postId: data.postId,
     userId: data.userId,
@@ -1849,15 +1975,22 @@ export async function addComment(data: CreateCommentInput): Promise<CommentRecor
     likesCount: 0,
     createdAt: serverTimestamp(),
   };
-  const docRef = await addDoc(commentsRef, comment);
-  try {
-    await updateDoc(doc(db, 'posts', data.postId), {
-      commentsCount: increment(1),
-    });
-  } catch (e) {
-    console.error('Failed to increment commentsCount:', e);
-  }
-  return { id: docRef.id, ...comment } as CommentRecord;
+  const docRef = data.id ? doc(db, 'comments', data.id) : doc(collection(db, 'comments'));
+  const started = performance.now();
+  const result = await runTransaction(db, async transaction => {
+    const existing = await transaction.get(docRef);
+    if (existing.exists()) {
+      const record = existing.data();
+      if (record.userId !== data.userId || record.postId !== data.postId
+        || (record.parentId || null) !== comment.parentId) throw new Error('comment_submission_conflict');
+      return toComment(record, existing.id) as CommentRecord;
+    }
+    transaction.set(docRef, comment);
+    transaction.update(doc(db, 'posts', data.postId), { commentsCount: increment(1) });
+    return { ...comment, id: docRef.id, createdAt: Timestamp.now() } as CommentRecord;
+  });
+  performance.measure('connect:comment:save', { start: started, end: performance.now() });
+  return result;
 }
 
 /**
@@ -1922,8 +2055,8 @@ export async function getComments(postId: string): Promise<CommentRecord[]> {
   snap.forEach(docSnap => comments.push(toComment(docSnap.data(), docSnap.id) as CommentRecord));
 
   comments.sort((a, b) => {
-    const tA = toMillis(a.createdAt);
-    const tB = toMillis(b.createdAt);
+    const tA = toMillis(a.publishedAt || a.scheduledAt || a.createdAt);
+    const tB = toMillis(b.publishedAt || b.scheduledAt || b.createdAt);
     return tA - tB;
   });
 
@@ -1943,23 +2076,17 @@ export async function getCommentsPage(postId: string, pageSize = 30, cursor: Doc
   return { comments, cursor: docs[docs.length - 1] || null, hasMore: snap.docs.length > safeLimit };
 }
 export async function getUserComments(uid: string): Promise<Record<string, CommentRecord[]>> {
-  const commentsRef = collection(db, 'comments');
-  try {
-    const q = query(commentsRef, where('userId', '==', uid));
-    const snap = await getDocs(q);
-    const byPost: Record<string, CommentRecord[]> = {};
-    snap.forEach(doc => {
-      const data = doc.data();
-      const pid = stringValue(data.postId);
-      if (!pid) return;
-      if (!byPost[pid]) byPost[pid] = [];
-      byPost[pid].push(toComment(data, doc.id) as CommentRecord);
-    });
-    return byPost;
-  } catch (e) {
-    console.error('getUserComments error:', e);
-    return {};
-  }
+  const byPost: Record<string, CommentRecord[]> = {};
+  let cursor: ContentCursor | null = null;
+  do {
+    const page = await readContent({ action: 'profile-comments', authorId: uid, cursor });
+    for (const item of page.comments || []) {
+      if (!isRecord(item) || typeof item.id !== 'string' || typeof item.postId !== 'string') continue;
+      (byPost[item.postId] ??= []).push(toComment(item, item.id) as CommentRecord);
+    }
+    cursor = page.cursor || null;
+  } while (cursor);
+  return byPost;
 }
 
 export async function toggleCommentLike(commentId: string, userId: string): Promise<{ liked: boolean }> {
@@ -2022,7 +2149,6 @@ export async function sendFriendRequest(userId: string, friendId: string): Promi
     }, { merge: true });
     return nextEventId;
   });
-  if (eventId) void createNotification({ userId: friendId, type: 'friend_request', fromUserId: userId, eventId });
 }
 
 /**
@@ -2041,13 +2167,10 @@ export async function acceptFriendRequest(userId: string, friendId: string): Pro
       transaction.update(friendshipRef, { status: 'accepted', acceptEventId: eventId });
       return { accepted: true, eventId };
     });
-    if (result.accepted) {
-      await updateDoc(doc(db, 'users', userId), { friendsCount: increment(1) });
-      await updateDoc(doc(db, 'users', friendId), { friendsCount: increment(1) });
-      void createNotification({ userId: friendId, type: 'friend_accept', fromUserId: userId, eventId: result.eventId });
-    }
     _friendIdsCache.delete(userId);
     _friendIdsCache.delete(friendId);
+    if (result.accepted) await updateDoc(doc(db, 'users', userId), { friendsCount: increment(1) });
+
   } catch (e) {
     console.error('acceptFriendRequest error:', e);
   }
@@ -2391,121 +2514,8 @@ export async function areMutualFriends(uid1: string, uid2: string): Promise<bool
   return snap.exists() && snap.data().status === 'accepted';
 }
 
-export async function createFriendQrToken(userId: string): Promise<{ app: string; type: string; uid: string; token: string; exp: number }> {
-  const bytes = new Uint8Array(24);
-  crypto.getRandomValues(bytes);
-  const token = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
-  const expiresAt = Date.now() + 30 * 60 * 1000;
-  await setDoc(doc(db, 'users', userId), {
-    friendQrToken: token,
-    friendQrExpiresAt: expiresAt,
-  }, { merge: true });
-  if (_profileCache[userId]) {
-    _profileCache[userId] = {
-      ..._profileCache[userId],
-      friendQrToken: token,
-      friendQrExpiresAt: expiresAt,
-    };
-  }
-  return {
-    app: 'connect',
-    type: 'friend-qr',
-    uid: userId,
-    token,
-    exp: expiresAt,
-  };
-}
-
-export async function verifyFriendQrPayload(payload: string | FriendQrPayload, currentUserId: string): Promise<{ target: UserProfileRecord; status: string }> {
-  let data: FriendQrPayload;
-  if (typeof payload === 'string') {
-    try {
-      const parsed: unknown = JSON.parse(payload);
-      data = isRecord(parsed) ? parsed : {};
-    } catch (e) {
-      throw new Error('QRコードの形式が正しくありません');
-    }
-  } else {
-    data = payload;
-  }
-  if (!data || data.app !== 'connect' || data.type !== 'friend-qr' || !data.uid || !data.token) {
-    throw new Error('Connectの友達QRではありません');
-  }
-  if (data.uid === currentUserId) {
-    throw new Error('自分自身のQRコードは読み取れません');
-  }
-  const now = Date.now();
-  const clockSkewMs = 5 * 60 * 1000;
-  if (data.exp && now - clockSkewMs > Number(data.exp)) {
-    throw new Error('QRコードの有効期限が切れています');
-  }
-  const targetSnap = await getDoc(doc(db, 'users', data.uid));
-  if (!targetSnap.exists()) {
-    throw new Error('ユーザーが見つかりません');
-  }
-  const target = normalizeProfile(targetSnap);
-  _profileCache[stringValue(data.uid)] = target;
-  if (target.friendQrToken !== data.token || Number(target.friendQrExpiresAt || 0) + clockSkewMs < now) {
-    throw new Error('QRコードの有効期限が切れています');
-  }
-  const status = await getFriendshipStatus(currentUserId, data.uid);
-  return { target, status };
-}
-
-export async function createMutualFriendship(userId: string, friendId: string): Promise<FriendshipRecord> {
-  if (!userId || !friendId || userId === friendId) {
-    throw new Error('友達登録できないユーザーです');
-  }
-  const friendshipId = [userId, friendId].sort().join('_');
-  const friendshipRef = doc(db, 'friendships', friendshipId);
-  const result = await runTransaction(db, async transaction => {
-    const existing = await transaction.get(friendshipRef);
-    const wasAccepted = existing.exists() && existing.data().status === 'accepted';
-    const eventId = wasAccepted ? '' : crypto.randomUUID();
-    const base = {
-      userId,
-      friendId,
-      status: 'accepted',
-      requester: userId,
-      ...(eventId ? { acceptEventId: eventId } : {}),
-      updatedAt: serverTimestamp(),
-    };
-    transaction.set(friendshipRef, existing.exists()
-      ? base
-      : { ...base, createdAt: serverTimestamp() },
-      { merge: true }
-    );
-    return { wasAccepted, eventId, base };
-  });
-  if (!result.wasAccepted) {
-    try {
-      await Promise.all([
-        updateDoc(doc(db, 'users', userId), { friendsCount: increment(1) }),
-        updateDoc(doc(db, 'users', friendId), { friendsCount: increment(1) }),
-      ]);
-    } catch (e) {
-      console.warn('friendsCount update skipped:', e);
-    }
-  }
-  _friendIdsCache.delete(userId);
-  _friendIdsCache.delete(friendId);
-  return { id: friendshipId, ...result.base, ...(result.eventId ? { eventId: result.eventId } : {}) };
-}
-
 export async function searchUserPosts(userId: string, searchText: string, maxResults = 50): Promise<PostRecord[]> {
-  const q = query(
-    collection(db, 'posts'),
-    where('userId', '==', userId),
-    limit(maxResults)
-  );
-  const snap = await getDocs(q);
-  const results: PostRecord[] = [];
+  const { posts } = await getUserPosts(userId, null, maxResults);
   const lowerSearch = searchText.toLowerCase();
-  snap.forEach(d => {
-    const data = d.data();
-    if (!data.deletedAt && data.moderationStatus !== 'removed' && data.text && data.text.toLowerCase().includes(lowerSearch)) {
-      results.push(toPostRecord(data, d.id));
-    }
-  });
-  return results;
+  return posts.filter(post => typeof post.text === 'string' && post.text.toLowerCase().includes(lowerSearch));
 }

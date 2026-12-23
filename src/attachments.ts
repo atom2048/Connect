@@ -1,3 +1,4 @@
+import { prepareImageOffThread } from './imagePreview.ts';
 import type { Attachment, AttachmentKind } from './types/domain.ts';
 
 export const COMMENT_ATTACHMENT_LIMIT_BYTES = 3 * 1024 * 1024 * 1024;
@@ -93,12 +94,14 @@ export function createPostMediaStoragePath(
   ownerId: string,
   file: Pick<File, 'name' | 'type'>,
   purpose: 'image' | 'video' | 'attachment',
+  requestKey?: string,
 ): string {
   if (!/^[A-Za-z0-9_-]{1,160}$/.test(ownerId)) throw new Error('invalid_media_owner_id');
   const mimeType = resolveAttachmentMimeType(file);
   const suffix = MIME_TO_EXTENSION[mimeType]
     || (/^[A-Za-z0-9]{1,10}$/.test(fileExtension(file.name)) ? fileExtension(file.name) : 'bin');
-  const nonce = globalThis.crypto?.randomUUID?.()
+  if (requestKey && !/^[A-Za-z0-9_-]{1,120}$/.test(requestKey)) throw new Error('invalid_media_request_id');
+  const nonce = requestKey || globalThis.crypto?.randomUUID?.()
     || Date.now().toString(36) + Math.random().toString(36).slice(2, 12);
   return 'posts/' + ownerId + '/' + purpose + '_' + nonce + '.' + suffix;
 }
@@ -218,14 +221,25 @@ export async function readAttachmentMetadata(file: File): Promise<Partial<Attach
   }
   return {};
 }
-export async function createImagePreviewFile(file: File, maxDimension = 800, quality = 0.76): Promise<File | null> {
-  if (detectAttachmentKind(file) !== 'image') return null;
+export async function prepareImageAttachment(file: File, maxDimension = 800, quality = 0.76): Promise<{
+  metadata: Partial<Attachment>; preview: File | null;
+}> {
+  const noPreview = async (): Promise<{ metadata: Partial<Attachment>; preview: File | null }> => ({ metadata: await readAttachmentMetadata(file), preview: null });
+  if (detectAttachmentKind(file) !== 'image') return noPreview();
   const ext = getAttachmentExtension(file);
   const mimeType = resolveAttachmentMimeType(file);
-  if (mimeType === 'image/gif' || ['gif', 'svg', 'heic', 'heif'].includes(ext)) return null;
-  if (!mimeType.startsWith('image/')) return null;
-  if (file.size > 20 * 1024 * 1024) return null;
-  if (typeof document === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return null;
+  if (!mimeType.startsWith('image/') || mimeType === 'image/gif' || ['gif', 'svg', 'heic', 'heif'].includes(ext)
+    || file.size > 20 * 1024 * 1024) return noPreview();
+  const baseName = (file.name || 'image').replace(/\.[^.]+$/, '');
+  const toPreviewFile = (blob: Blob | null) => blob
+    ? new File([blob], `${baseName}_preview.webp`, { type: 'image/webp' })
+    : null;
+  const processed = await prepareImageOffThread(file, maxDimension, quality);
+  if (processed) {
+    performance.measure('connect:media:preview-worker-encode', { start: Math.max(0, performance.now() - processed.encodeMs), end: performance.now() });
+    return { metadata: { width: processed.width, height: processed.height }, preview: toPreviewFile(processed.blob) };
+  }
+  if (typeof document === 'undefined' || typeof URL.createObjectURL !== 'function') return { metadata: {}, preview: null };
 
   const objectUrl = URL.createObjectURL(file);
   try {
@@ -235,24 +249,49 @@ export async function createImagePreviewFile(file: File, maxDimension = 800, qua
       img.onerror = () => resolve(null);
       img.src = objectUrl;
     });
-    if (!image || !image.naturalWidth || !image.naturalHeight) return null;
+    if (!image || !image.naturalWidth || !image.naturalHeight) return { metadata: {}, preview: null };
+    const metadata = { width: image.naturalWidth, height: image.naturalHeight };
     const scale = Math.min(1, maxDimension / Math.max(image.naturalWidth, image.naturalHeight));
-    if (scale >= 1 && file.size <= 350 * 1024) return null;
+    if (scale >= 1 && file.size <= 350 * 1024) return { metadata, preview: null };
     const width = Math.max(1, Math.round(image.naturalWidth * scale));
     const height = Math.max(1, Math.round(image.naturalHeight * scale));
     const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
     const context = canvas.getContext('2d');
-    if (!context) return null;
+    if (!context) return { metadata, preview: null };
     context.drawImage(image, 0, 0, width, height);
+    const encodingStart = performance.now();
     const blob = await new Promise<Blob | null>(resolve => {
       canvas.toBlob(resolve, 'image/webp', quality);
     });
-    if (!blob || blob.size <= 0 || blob.size >= file.size) return null;
-    const baseName = (file.name || 'image').replace(/\.[^.]+$/, '');
-    return new File([blob], `${baseName}_preview.webp`, { type: blob.type || 'image/webp' });
+    performance.measure('connect:media:preview-encode', { start: encodingStart, end: performance.now() });
+    return { metadata, preview: toPreviewFile(blob?.type === 'image/webp' && blob.size > 0 && blob.size < file.size ? blob : null) };
   } finally {
     URL.revokeObjectURL(objectUrl);
+  }
+}
+
+export async function createImagePreviewFile(file: File, maxDimension = 800, quality = 0.76): Promise<File | null> {
+  return (await prepareImageAttachment(file, maxDimension, quality)).preview;
+}
+
+export async function uploadAttachmentsInOrder(
+  files: File[],
+  upload: (file: File, index: number) => Promise<Attachment>,
+  cleanUp: (attachments: Attachment[]) => Promise<void>,
+): Promise<Attachment[]> {
+  const attachments: Attachment[] = [];
+  try {
+    for (let offset = 0; offset < files.length; offset += 3) {
+      const batch = await Promise.allSettled(files.slice(offset, offset + 3).map((file, index) => upload(file, offset + index)));
+      for (const result of batch) if (result.status === 'fulfilled') attachments.push(result.value);
+      const failed = batch.find(result => result.status === 'rejected');
+      if (failed) throw failed.reason;
+    }
+    return attachments;
+  } catch (error) {
+    await cleanUp(attachments);
+    throw error;
   }
 }

@@ -66,13 +66,6 @@ function logNotificationRecord(event, input, failureReason = null) {
   }));
 }
 
-function deriveEventId(input, actorId) {
-  if (validId(input.eventId)) return input.eventId;
-  if (input.type === 'friend_story' && validId(input.storyId)) return `${input.storyId}_${input.userId}`;
-  if (input.type === 'story_reaction' && validId(input.storyId)) return `${input.storyId}_${actorId}_${textField(input.reactionType || input.context, 32) || '_'}`;
-  return '';
-}
-
 function copyProfile(data, userId) {
   return {
     fromUserId: userId,
@@ -81,12 +74,6 @@ function copyProfile(data, userId) {
     fromUserPhotoURL: textField(data?.profilePhotoPreviewURL || data?.photoURL || data?.profileImage, 2048),
     fromUserAvatarColor: textField(data?.avatarColor, 32),
   };
-}
-
-async function friendshipExists(actorId, recipientId) {
-  const id = [actorId, recipientId].sort().join('_');
-  const snap = await adminDb.doc(`friendships/${id}`).get();
-  return snap.exists && snap.data()?.status === 'accepted';
 }
 
 function validateInput(input) {
@@ -124,8 +111,7 @@ export default async function handler(req, res) {
   if (!ACTIVE_NOTIFICATION_TYPES.has(input.type)) {
     return res.status(422).json({ error: 'INVALID_NOTIFICATION_TYPE' });
   }
-  input.eventId = deriveEventId(input, user.sub);
-  if (!input.eventId) return res.status(400).json({ error: 'eventId is required' });
+  if (!validId(input.eventId)) return res.status(400).json({ error: 'eventId is required' });
 
   const sourceValidation = await validateNotificationSource(adminDb, user.sub, {
     ...input,
@@ -134,10 +120,6 @@ export default async function handler(req, res) {
   if (!sourceValidation.valid) {
     logNotificationRecord('notification_record_rejected', input, sourceValidation.reason || 'invalid_source');
     return res.status(403).json({ error: 'Notification source is not valid', reason: sourceValidation.reason });
-  }
-
-  if (input.type === 'friend_story' && !(await friendshipExists(user.sub, input.userId))) {
-    return res.status(403).json({ error: 'Recipient is not an accepted friend' });
   }
 
   const profileSnapshot = await adminDb.doc(`users/${user.sub}`).get();

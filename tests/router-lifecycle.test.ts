@@ -64,8 +64,8 @@ describe('router route lifecycle', () => {
       return new Promise(resolve => { finishSlowRoute = resolve; });
     });
     router.registerRoute('/next', () => {
-      expect(page.children).not.toContain('slow route content');
-      page.append('next route content');
+      expect(page.children).toContain('slow route content');
+      page.replaceChildren('next route content');
     });
 
     const initialRoute = router.initRouter();

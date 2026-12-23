@@ -12,12 +12,7 @@ export const ACTIVE_NOTIFICATION_TYPES = [
   'like',
   'comment',
   'reply',
-  'mention',
   'repost',
-  'friend_request',
-  'friend_accept',
-  'friend_story',
-  'story_reaction',
   'post_moderated',
 ] as const;
 
@@ -27,6 +22,11 @@ export type ActiveNotificationType = typeof ACTIVE_NOTIFICATION_TYPES[number];
 export const LEGACY_NOTIFICATION_TYPES = [
   'dm',
   'story_reply',
+  'mention',
+  'friend_request',
+  'friend_accept',
+  'friend_story',
+  'story_reaction',
   'space_start',
   'space_end',
   'space_speaker_request',

@@ -1,3 +1,4 @@
+import { buildProfileQRUrl, profileIdFromQR } from '../profileQr.ts';
 import { getState, setState } from '../state.ts';
 import { escapeHtml, formatTime, formatRelativeTime, getFirebaseErrorMessage, isIndexError, getFirestoreIndexUrl, normalizeProfileBio } from '../utils.ts';
 import { t } from '../i18n.ts';
@@ -22,7 +23,6 @@ import {
   toggleRepost, getUserComments, getUserPostCount,
   toggleCommentLike,
   getFollowers, getFollowing, areMutualFriends,
-  createFriendQrToken, verifyFriendQrPayload, createMutualFriendship,
   createStory, deleteStory, getHomeStoryGroups, getUserStoryGroup, markStoryViewed, reactToStory, voteStoryPoll, STORY_REACTIONS,
   recordPostView, recordPostProfileClick, getLikes, getUserLikedPosts, toggleBookmark, getUserBookmarks, getPostViewerStates, enrichCommentRecords,
 } from '../db.ts';
@@ -36,8 +36,6 @@ import {
 import { db } from '../firebase.ts';
 import type { Comment, Post, UserProfile } from '../types/domain.ts';
 import { doc, getDoc, collection, updateDoc, serverTimestamp } from 'firebase/firestore';
-import QRCode from 'qrcode';
-import jsQR from 'jsqr';
 
 const MB = 1024 * 1024;
 const MAX_IMAGE_UPLOAD_BYTES = 15 * MB;
@@ -402,7 +400,7 @@ function closeModalById(id: string): void {
   document.getElementById(id)?.remove();
 }
 
-async function openFriendQrModal(currentUser: CurrentUser): Promise<void> {
+export async function openFriendQrModal(currentUser: CurrentUser): Promise<void> {
   const profile = toDisplayProfile(getState('userProfile'), currentUser.uid) || {
     uid: currentUser.uid,
     displayName: currentUser.displayName || 'User',
@@ -427,7 +425,10 @@ async function openFriendQrModal(currentUser: CurrentUser): Promise<void> {
             </div>
           </div>
           <div class="friend-qr-code" id="friend-qr-code">${renderLoadingSpinner()}</div>
-          <p class="friend-qr-note">${t('このQRコードは10分間だけ有効です。相手が読み取ると確認後に相互友達になります。')}</p>
+          <p class="friend-qr-note">プロフィールを共有して、相手から友達申請を受け取れます。</p>
+          <label class="form-label" for="friend-qr-url">プロフィールURL</label>
+          <input class="form-input" id="friend-qr-url" readonly value="${escapeHtml(buildProfileQRUrl(currentUser.uid))}">
+          <button type="button" class="btn btn-secondary" id="friend-qr-copy">リンクをコピー</button>
         </div>
       </div>
     </div>
@@ -439,9 +440,16 @@ async function openFriendQrModal(currentUser: CurrentUser): Promise<void> {
     if (e.target === e.currentTarget) close();
   });
 
+  document.getElementById('friend-qr-copy')?.addEventListener('click', async () => {
+    const field = getRequiredElement('friend-qr-url', HTMLInputElement);
+    try {
+      await navigator.clipboard.writeText(field.value);
+      document.getElementById('friend-qr-copy')!.textContent = 'コピーしました';
+    } catch { field.select(); }
+  });
   try {
-    const payload = await createFriendQrToken(currentUser.uid);
-    const dataUrl = await QRCode.toDataURL(JSON.stringify(payload), { width: 260, margin: 2, errorCorrectionLevel: 'M' });
+    const { default: QRCode } = await import('qrcode');
+    const dataUrl = await QRCode.toDataURL(buildProfileQRUrl(currentUser.uid), { width: 260, margin: 2, errorCorrectionLevel: 'M' });
     const code = document.getElementById('friend-qr-code');
     if (code) code.innerHTML = `<img src="${dataUrl}" alt="${t('友達追加用QRコード')}" class="friend-qr-img">`;
   } catch (e) {
@@ -450,7 +458,7 @@ async function openFriendQrModal(currentUser: CurrentUser): Promise<void> {
   }
 }
 
-async function openFriendQrScanner(currentUser: CurrentUser): Promise<void> {
+export async function openFriendQrScanner(currentUser: CurrentUser): Promise<void> {
   const modalId = 'friend-qr-scan-modal';
   closeModalById(modalId);
   document.body.insertAdjacentHTML('beforeend', `
@@ -462,10 +470,12 @@ async function openFriendQrScanner(currentUser: CurrentUser): Promise<void> {
         </div>
         <div class="modal-body">
           <video class="friend-qr-video" id="friend-qr-video" autoplay playsinline muted></video>
-          <div class="friend-qr-scan-status" id="friend-qr-scan-status">${t('カメラを起動しています...')}</div>
+          <div class="friend-qr-scan-status" id="friend-qr-scan-status"></div>
           <div class="friend-qr-manual">
-            <label class="form-label">${t('読み取れない場合はQR内容を貼り付け')}</label>
-            <textarea class="form-input" id="friend-qr-manual-input" rows="3" placeholder='{"app":"connect",...}'></textarea>
+            <label class="form-label" for="friend-qr-file">QRコードの画像を選ぶ</label>
+            <input type="file" class="form-input" id="friend-qr-file" accept="image/*">
+            <label class="form-label" for="friend-qr-manual-input">プロフィールURLを貼り付け</label>
+            <textarea class="form-input" id="friend-qr-manual-input" rows="2"></textarea>
             <button class="btn btn-secondary btn-full" id="friend-qr-manual-btn">${t('確認する')}</button>
           </div>
           <div id="friend-qr-result"></div>
@@ -489,98 +499,92 @@ async function openFriendQrScanner(currentUser: CurrentUser): Promise<void> {
   });
   document.getElementById('friend-qr-manual-btn')?.addEventListener('click', async () => {
     const value = getOptionalElement('friend-qr-manual-input', HTMLTextAreaElement)?.value.trim();
-    if (value) await handleFriendQrPayload(value, currentUser);
+    if (value && await handleFriendQrPayload(value, currentUser)) stopCamera();
+  });
+
+  function stopCamera() {
+    stopped = true;
+    stream?.getTracks().forEach(track => track.stop());
+    video.srcObject = null;
+  }
+  const { default: jsQR } = await import('jsqr');
+  const canvas = document.createElement('canvas');
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  const decode = (source: CanvasImageSource, width: number, height: number) => {
+    if (!context || !width || !height) return '';
+    const scale = Math.min(1, 1600 / Math.max(width, height));
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    context.drawImage(source, 0, 0, canvas.width, canvas.height);
+    const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
+    return jsQR(pixels.data, pixels.width, pixels.height)?.data || '';
+  };
+  document.getElementById('friend-qr-file')?.addEventListener('change', async event => {
+    const field = event.currentTarget as HTMLInputElement;
+    const file = field.files?.[0];
+    field.value = '';
+    if (!file) return;
+    try {
+      const bitmap = await createImageBitmap(file);
+      let payload = '';
+      try { payload = decode(bitmap, bitmap.width, bitmap.height); }
+      finally { bitmap.close(); }
+      if (!payload) throw new Error('QRコードが見つかりません');
+      if (await handleFriendQrPayload(payload, currentUser)) stopCamera();
+    } catch {
+      if (status) status.textContent = '画像を読み取れませんでした。';
+    }
   });
 
   try {
-    if (!navigator.mediaDevices?.getUserMedia) {
-      if (status) status.textContent = t('この環境ではカメラ読み取りを使えません。QR内容の貼り付けを使ってください。');
-      return;
-    }
+    if (stopped) return;
     stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 640 }, height: { ideal: 480 } },
       audio: false,
     });
+    if (stopped || !video.isConnected) return stopCamera();
     video.srcObject = stream;
-
-    const canvas = document.createElement('canvas');
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    const readWithJsQr = (): { data: string } | null => {
-      if (!ctx || !video.videoWidth || !video.videoHeight) return null;
-      canvas.width = video.videoWidth;
-      canvas.height = video.videoHeight;
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-      const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-      return jsQR(imageData.data, imageData.width, imageData.height, { inversionAttempts: 'dontInvert' });
+    if (status) status.textContent = t('QRコードをカメラに映してください');
+    const scan = async () => {
+      if (stopped || !video.isConnected) return stopCamera();
+      const payload = decode(video, video.videoWidth, video.videoHeight);
+      if (payload) {
+        stopCamera();
+        await handleFriendQrPayload(payload, currentUser);
+        return;
+      }
+      setTimeout((): void => { void scan(); }, 200);
     };
-
-    const BarcodeDetectorCtor = 'BarcodeDetector' in window ? (window as Window & { BarcodeDetector?: BarcodeDetectorConstructor }).BarcodeDetector : undefined;
-    const detector = BarcodeDetectorCtor ? new BarcodeDetectorCtor({ formats: ['qr_code'] }) : null;
-    const scan = async (): Promise<void> => {
-      if (stopped) return;
-      try {
-        let payload = '';
-        if (detector) {
-          const codes = await detector.detect(video);
-          payload = codes[0]?.rawValue || '';
-        }
-        if (!payload) payload = readWithJsQr()?.data || '';
-        if (payload) {
-          await handleFriendQrPayload(payload, currentUser);
-          stream?.getTracks().forEach((track: MediaStreamTrack) => track.stop());
-          if (status) status.textContent = t('QRコードを読み取りました');
-          return;
-        }
-        if (status) status.textContent = t('QRコードをカメラに映してください');
-      } catch (e) {}
-      requestAnimationFrame(scan);
-    };
-    video.addEventListener('loadedmetadata', scan, { once: true });
-    video.play?.().catch(() => {});
-  } catch (e) {
-    if (status) status.textContent = t('カメラを起動できませんでした。Androidの設定でExpo Goのカメラ権限を許可してください。');
+    await video.play();
+    void scan();
+  } catch {
+    stopCamera();
+    if (status) status.textContent = 'カメラを利用できません。画像またはプロフィールURLを使ってください。';
   }
 }
 
-async function handleFriendQrPayload(payload: string, currentUser: CurrentUser): Promise<void> {
+async function handleFriendQrPayload(payload: string, currentUser: CurrentUser): Promise<boolean> {
   const result = document.getElementById('friend-qr-result');
-  if (!result) return;
-  result.innerHTML = renderLoadingSpinner();
+  if (!result) return false;
   try {
-    const verified = await verifyFriendQrPayload(payload, currentUser.uid) as unknown;
-    if (!isObjectRecord(verified)) throw new Error(t('QRコードを確認できませんでした'));
-    const target = toDisplayProfile(verified.target, '');
-    const status = typeof verified.status === 'string' ? verified.status : '';
-    if (!target) throw new Error(t('ユーザーを確認できませんでした'));
-    const already = status === 'friends';
+    const uid = profileIdFromQR(payload);
+    if (!uid || uid === currentUser.uid) throw new Error('別のユーザーのConnectプロフィールURLを指定してください。');
+    const target = toDisplayProfile(await getDisplayUserProfile(uid), uid);
+    if (!target || !target.displayName) throw new Error('ユーザーが見つかりません。');
     result.innerHTML = `
       <div class="friend-qr-confirm">
         ${createAvatarHTML(target, 48)}
         <div class="friend-qr-confirm-body">
-          <div class="friend-qr-name">${escapeHtml(target.displayName || 'User')}</div>
-          <div class="friend-qr-sub">@${escapeHtml(target.username || 'user')}</div>
-          <div class="friend-qr-note">${already ? t('すでに友達です') : t('確認後、相互友達として登録します。')}</div>
+          <div class="friend-qr-name">${escapeHtml(target.displayName)}</div>
+          <div class="friend-qr-sub">@${escapeHtml(target.username || '')}</div>
         </div>
-        <button class="btn btn-primary" id="friend-qr-add-btn" ${already ? 'disabled' : ''}>${already ? t('友達') : t('友達になる')}</button>
-      </div>
-    `;
-    document.getElementById('friend-qr-add-btn')?.addEventListener('click', async (e) => {
-      if (!(e.currentTarget instanceof HTMLButtonElement)) return;
-      const btn = e.currentTarget;
-      btn.disabled = true;
-      btn.textContent = t('登録中...');
-      const friendship = await createMutualFriendship(currentUser.uid, target.uid);
-      if (friendship.eventId) {
-        await createNotification({ userId: target.uid, type: 'friend_accept', fromUserId: currentUser.uid, eventId: friendship.eventId });
-      }
-      btn.textContent = t('友達になりました');
-      loadFriendsList(currentUser.uid);
-      closeModalById('friend-qr-scan-modal');
-      window.location.hash = `#/profile/${target.uid}`;
-    });
-  } catch (e) {
-    const message = e instanceof Error ? e.message : getFirebaseErrorMessage(e);
-    result.innerHTML = `<div class="form-error">${escapeHtml(message)}</div>`;
+        <a class="btn btn-primary" href="#/profile/${encodeURIComponent(uid)}">プロフィールを確認</a>
+      </div>`;
+    result.querySelector('a')?.addEventListener('click', () => closeModalById('friend-qr-scan-modal'));
+    return true;
+  } catch (error) {
+    result.innerHTML = `<div class="form-error">${escapeHtml(error instanceof Error ? error.message : 'QRコードを確認できませんでした')}</div>`;
+    return false;
   }
 }
 

@@ -251,7 +251,7 @@ export async function renderModerationAppealPage(params: Record<string, string>)
       const status = form.querySelector<HTMLElement>('[data-appeal-status]');
       const message = String(new FormData(form).get('message') || '').trim();
       if (message.length < 10 || message.length > 2_000) { if (status) status.textContent = '10〜2000文字で入力してください。'; return; }
-      if (button) { button.disabled = true; button.textContent = '送信中…'; }
+      if (button) button.disabled = true;
       try {
         await apiRequest('/api/moderation/appeals', { method: 'POST', body: JSON.stringify({ postId, message }) });
         root.innerHTML = '<article class="moderation-appeal-card"><h1>異議を受け付けました</h1><p>管理者が確認できるよう保存しました。</p></article>';

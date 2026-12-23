@@ -155,6 +155,8 @@ export function toPost(raw: unknown, id: string): Post {
     createdAt: timestampValue(data.createdAt),
     updatedAt: timestampValue(data.updatedAt),
     scheduledAt: timestampValue(data.scheduledAt),
+    publishedAt: data.publishedAt === undefined ? undefined : timestampValue(data.publishedAt),
+    quotedCommentId: stringValue(data.quotedCommentId),
   };
 }
 

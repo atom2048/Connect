@@ -1,0 +1,214 @@
+import { expect, test } from '@playwright/test';
+
+test('portrait and landscape images stay inside the feed at narrow and desktop widths', async ({ page }) => {
+  await page.route('**/api/test/bootstrap', route => route.fulfill({ json: { profile: null, posts: [] } }));
+  await page.goto('/tests/browser/');
+  await page.evaluate(async () => {
+    const { renderPostCard, renderCreatePostForm } = await import('/src/components.ts');
+    const profile = { uid: 'fixture', displayName: '画像テスト', username: 'fixture' };
+    const makeImage = (width: number, height: number) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const context = canvas.getContext('2d')!;
+      context.fillStyle = '#4768b4';
+      context.fillRect(0, 0, width, height);
+      return canvas.toDataURL('image/png');
+    };
+    const imageURLs = [makeImage(120, 500), makeImage(500, 120), makeImage(160, 480), makeImage(480, 160)];
+    document.getElementById('posts')!.innerHTML = renderCreatePostForm(profile)
+      + renderPostCard({ id: 'fixture', userId: profile.uid, text: '画像', imageURLs }, profile)
+      + renderPostCard({ id: 'single', userId: profile.uid, text: '縦長画像', imageURLs: imageURLs.slice(0, 1) }, profile);
+  });
+  for (const [width, height] of [[320, 568], [390, 844], [844, 390], [1280, 800]]) {
+    await page.setViewportSize({ width, height });
+    await expect(page.locator('.post-image img').first()).toHaveCSS('object-fit', 'contain');
+    const layout = await page.evaluate(() => ({
+      viewport: innerWidth,
+      document: document.documentElement.scrollWidth,
+      cards: [...document.querySelectorAll('.post-images')].every(element => element.scrollHeight <= element.clientHeight + 1),
+    }));
+    expect(layout.document).toBeLessThanOrEqual(layout.viewport);
+    expect(layout.cards).toBe(true);
+  }
+});
+
+test('measures sequential and bounded parallel uploads under the same simulated latency', async ({ page }) => {
+  await page.route('**/api/test/bootstrap', route => route.fulfill({ json: { profile: null, posts: [] } }));
+  let requests = 0;
+  await page.route('**/media/posts/benchmark/**', async route => {
+    requests++;
+    const key = new URL(route.request().url()).pathname.slice('/media/'.length);
+    await new Promise(resolve => setTimeout(resolve, 180));
+    await route.fulfill({ status: 201, json: { key, url: '/media/' + key } });
+  });
+  await page.goto('/tests/browser/');
+  const metrics = await page.evaluate(async () => {
+    const { createAttachmentRecord, createImagePreviewFile, readAttachmentMetadata, uploadAttachmentsInOrder } = await import('/src/attachments.ts');
+    const { uploadPostMediaFile } = await import('/src/mediaUpload.ts');
+    const canvas = document.createElement('canvas');
+    canvas.width = 1800;
+    canvas.height = 1200;
+    const drawing = canvas.getContext('2d')!;
+    for (let index = 0; index < 60; index++) {
+      drawing.fillStyle = `hsl(${index * 19} 80% 45%)`;
+      drawing.fillRect(index * 30, 0, 30, 1200);
+    }
+    const source = new File([await new Promise<Blob>(resolve => canvas.toBlob(value => resolve(value!), 'image/png'))], 'source.png', { type: 'image/png' });
+    const metadataStart = performance.now();
+    await readAttachmentMetadata(source);
+    const metadataMs = performance.now() - metadataStart;
+    const previewStart = performance.now();
+    await createImagePreviewFile(source);
+    const previewMs = performance.now() - previewStart;
+    const workerEncodeMs = performance.getEntriesByName('connect:media:preview-worker-encode').at(-1)?.duration;
+    const encodeMs = workerEncodeMs ?? performance.getEntriesByName('connect:media:preview-encode').at(-1)?.duration;
+    const images = Array.from({ length: 6 }, (_, index) => new File([new Uint8Array(64 * 1024)], `${index}.png`, { type: 'image/png' }));
+    const upload = async (file: File) => createAttachmentRecord(file, await uploadPostMediaFile(file, 'posts/benchmark/' + file.name, 'fixture-token'));
+    const started = performance.now();
+    for (const file of images) await upload(file);
+    const sequential = performance.now() - started;
+    const parallelStarted = performance.now();
+    const result = await uploadAttachmentsInOrder(images, upload, async () => {});
+    return { sequential, parallel: performance.now() - parallelStarted, metadataMs, previewMs, encodeMs, workerEncodeMs, order: result.map(item => item.name) };
+  });
+  console.log(JSON.stringify({ sequentialMs: Math.round(metrics.sequential), parallelMs: Math.round(metrics.parallel), requestsPerRun: requests / 2, metadataMs: Math.round(metrics.metadataMs), previewMs: Math.round(metrics.previewMs), encodeMs: Math.round(metrics.encodeMs ?? 0), workerEncodeMs: Math.round(metrics.workerEncodeMs ?? 0) }));
+  expect(metrics.workerEncodeMs).toBeGreaterThan(0);
+  expect(requests).toBe(12);
+  expect(metrics.order).toEqual(['0.png', '1.png', '2.png', '3.png', '4.png', '5.png']);
+  expect(metrics.parallel).toBeLessThan(metrics.sequential);
+});
+
+
+test('uploads a 10 MiB image with the single PUT supported by the Worker', async ({ page }) => {
+  await page.route('**/api/test/bootstrap', route => route.fulfill({ json: { profile: null, posts: [] } }));
+  const methods: string[] = [];
+  await page.route('**/media/posts/large-file-user/**', route => {
+    const request = route.request();
+    methods.push(request.method());
+    const url = new URL(request.url()).pathname;
+    return request.method() === 'PUT'
+      ? route.fulfill({ status: 201, json: { key: url.slice('/media/'.length), url } })
+      : route.fulfill({ status: 413, json: { error: 'media_too_large' } });
+  });
+  await page.goto('/tests/browser/');
+  const uploaded = await page.evaluate(async () => {
+    const { uploadPostMediaFile } = await import('/src/mediaUpload.ts');
+    const file = new File([new Uint8Array(10 * 1024 * 1024)], 'large.png', { type: 'image/png' });
+    return uploadPostMediaFile(file, 'posts/large-file-user/large.png', 'fixture-token');
+  });
+  expect(methods).toEqual(['PUT']);
+  expect(uploaded).toBe('/media/posts/large-file-user/large.png');
+});
+
+test('a failed image reply keeps the draft and sends both attachments on retry', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.route('**/api/test/bootstrap', route => route.fulfill({ json: { profile: null, posts: [] } }));
+  let saves = 0;
+  const requestIds: unknown[] = [];
+  let payload: Record<string, unknown> | undefined;
+  await page.route('**/api/test/save-comment', async route => {
+    saves++;
+    payload = route.request().postDataJSON();
+    requestIds.push(payload?.id);
+    if (saves === 1) return route.fulfill({ status: 503 });
+    await route.fulfill({ json: { ...payload, id: 'saved-reply' } });
+  });
+  await page.route('**/src/db.ts*', route => route.fulfill({
+    contentType: 'application/javascript',
+    body: `
+      export async function prepareAttachmentFile() {}
+      export async function deleteAttachmentFiles() {}
+      export async function createNotification() {}
+      export async function uploadAttachmentFile(file, path) {
+        return { name: file.name, url: '/media/' + path, storagePath: path, kind: 'image' };
+      }
+      export async function uploadComposerAttachments(files, upload) { return Promise.all(files.map(upload)); }
+      export async function addComment(input) {
+        const response = await fetch('/api/test/save-comment', { method: 'POST', body: JSON.stringify(input) });
+        if (!response.ok) throw new Error('fixture retry');
+        return response.json();
+      }
+    `,
+  }));
+  await page.goto('/tests/browser/');
+  const mountComposer = () => page.evaluate(async () => {
+    const { bindCommentComposer } = await import('/src/commentComposer.ts');
+    const parent = document.getElementById('posts')!;
+    parent.innerHTML = `<div class="comment-input-area">
+      <textarea class="comment-input"></textarea>
+      <div class="comment-input-tools">
+        <input type="file" accept="image/*" multiple hidden>
+        <button class="attach" type="button">添付</button>
+        <div class="comment-media-preview hidden"></div>
+        <button class="comment-submit-btn" type="button">送信</button>
+      </div>
+      <p role="status"></p>
+    </div>`;
+    const status = parent.querySelector('p')!;
+    bindCommentComposer({
+      input: parent.querySelector('textarea')!, picker: parent.querySelector('input')!,
+      attach: parent.querySelector('button.attach')!, preview: parent.querySelector('.comment-media-preview')!,
+      submit: parent.querySelector('.comment-submit-btn')!,
+      authorId: 'viewer', postId: 'post-1', postAuthorId: 'owner',
+      getParent: () => ({ id: 'nested-parent', userId: 'owner' }),
+      onSaved: comment => { status.textContent = comment.id; },
+      onError: message => { status.textContent = message; },
+    });
+  });
+  await mountComposer();
+  const data = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j2ioAAAAASUVORK5CYII=', 'base64');
+  const picker = page.locator('input[type="file"]');
+  const image = (name: string) => ({ name, mimeType: 'image/png', buffer: data });
+  await picker.setInputFiles([image('一枚目'), image('削除.png'), image('三枚目.png')]);
+  await page.getByRole('button', { name: '削除 削除.png' }).click();
+  await expect(page.locator('.comment-media-preview img')).toHaveCount(2);
+  await page.locator('textarea').fill('ネストされた返信');
+  await page.getByRole('button', { name: '送信' }).click();
+  await expect(page.getByRole('status')).toHaveText('コメント投稿に失敗しました');
+  await page.reload();
+  await mountComposer();
+  await expect(page.locator('textarea')).toHaveValue('ネストされた返信');
+  await expect(page.locator('.comment-media-preview img')).toHaveCount(2);
+  await page.getByRole('button', { name: '送信' }).click();
+  await expect(page.getByRole('status')).toHaveText('saved-reply');
+  await expect(page.locator('textarea')).toHaveValue('');
+  await expect(page.locator('.comment-media-preview img')).toHaveCount(0);
+  expect(saves).toBe(2);
+  expect(requestIds[0]).toBe(requestIds[1]);
+  expect(payload).toMatchObject({ postId: 'post-1', parentId: 'nested-parent', text: 'ネストされた返信', attachments: [
+    { name: '一枚目', storagePath: expect.stringMatching(/^comment-media\/viewer\/post-1\/[^/]+\/attachment_.+\.png$/) },
+    { name: '三枚目.png' },
+  ] });
+});
+
+
+test('draft edit, save and discard use distinct choices and discarded media is removed from IndexedDB', async ({ page }) => {
+  await page.route('**/api/test/bootstrap', route => route.fulfill({ json: { profile: null, posts: [] } }));
+  await page.goto('/tests/browser/');
+  await page.evaluate(async () => {
+    const { chooseDraftAction } = await import('/src/modalInteractions.ts');
+    const { saveDraftMedia, deleteDraftMedia, readDraftMedia } = await import('/src/postDraftMedia.ts');
+    const first = new File(['image'], 'draft.png', { type: 'image/png' });
+    await saveDraftMedia('draft-owner', 'draft-id', { images: [first], video: null });
+    const button = document.createElement('button');
+    button.textContent = '閉じる';
+    const status = document.createElement('output');
+    document.body.append(button, status);
+    button.addEventListener('click', async () => {
+      const action = await chooseDraftAction();
+      if (action === 'discard') await deleteDraftMedia('draft-owner', 'draft-id');
+      const media = await readDraftMedia('draft-owner', 'draft-id');
+      status.textContent = action + ':' + (media?.images[0]?.name || '');
+    });
+  });
+  await page.getByRole('button', { name: '閉じる', exact: true }).click();
+  await page.getByRole('button', { name: '編集を続ける' }).click();
+  await expect(page.locator('output')).toHaveText('continue:draft.png');
+  await page.getByRole('button', { name: '閉じる', exact: true }).click();
+  await page.getByRole('button', { name: '下書き保存', exact: true }).click();
+  await expect(page.locator('output')).toHaveText('save:draft.png');
+  await page.getByRole('button', { name: '閉じる', exact: true }).click();
+  await page.getByRole('button', { name: '破棄', exact: true }).click();
+  await expect(page.locator('output')).toHaveText('discard:');
+});

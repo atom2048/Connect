@@ -112,7 +112,7 @@ function publicPostDto(snapshot, author) {
   const data = snapshot.data() || {};
   const fields = [
     'userId', 'text', 'imageURLs', 'imageAlts', 'attachments', 'videoURL',
-    'threadId', 'threadIndex', 'threadCount', 'quotedPostId', 'quotedPost',
+    'threadId', 'threadIndex', 'threadCount', 'quotedPostId', 'quotedCommentId', 'quoteUnavailableAtPublication',
     'hashtags', 'mentions', 'visibility', 'viewCount', 'profileClickCount',
     'likesCount', 'commentsCount', 'repostsCount', 'poll',
   ];
@@ -123,6 +123,7 @@ function publicPostDto(snapshot, author) {
   result.createdAt = serializeTimestamp(data.createdAt);
   result.editedAt = serializeTimestamp(data.editedAt);
   result.scheduledAt = serializeTimestamp(data.scheduledAt);
+  if (data.publishedAt !== undefined) result.publishedAt = serializeTimestamp(data.publishedAt);
   result.updatedAt = serializeTimestamp(data.updatedAt);
   // The index and post can contain legacy author snapshots.  The just-fetched
   // profile is the only canonical display source for search results.

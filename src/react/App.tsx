@@ -1,3 +1,4 @@
+import { createAttachmentRecord, uploadAttachmentsInOrder } from '../attachments.ts';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { api, fallbackPosts, formatTime, initials, type AskAiResponse, type Bootstrap, type Post, type Profile, type ReactionMutationResponse, type Viewer } from './api';
 import { rumSnapshot, startRum } from './rum';
@@ -96,9 +97,7 @@ function Avatar({ profile, size = 'md' }: { profile: Pick<Profile, 'displayName'
   return <span className={`avatar avatar-${size}`} style={{ background: profile.avatarColor || 'var(--brand)' }} aria-hidden="true">{initials(profile)}</span>;
 }
 
-function Skeleton({ lines = 3 }: { lines?: number }) {
-  return <div className="skeleton-card" aria-label="読み込み中" aria-busy="true">{Array.from({ length: lines }, (_, index) => <span key={index} className={`skeleton-line skeleton-line-${index}`} />)}</div>;
-}
+
 
 function SearchField({ value, onChange, onSubmit, placeholder = '投稿やユーザーを探す', autoFocus = false }: { value: string; onChange: (value: string) => void; onSubmit?: () => void; placeholder?: string; autoFocus?: boolean }) {
   return <form className="search-field-wrap" role="search" onSubmit={(event) => { event.preventDefault(); onSubmit?.(); }}>
@@ -195,10 +194,9 @@ function PostCard({ post, viewer, onToast, onNavigate, onLikeChange }: { post: P
     <button type="button" className="post-body post-body-button" id={`post-${post.id}`} onClick={() => onNavigate({ name: 'post', id: post.id })}>{post.body}</button>
     {post.media?.[0]?.url && <div className="post-media"><img src={post.media[0].url} alt={post.media[0].alt || '投稿画像'} loading="lazy" decoding="async" /></div>}
     <div className="post-actions" aria-label="投稿の操作">
-      <button type="button" className={`post-action post-action-like ${liked ? 'is-active' : ''} ${likeSyncing ? 'is-syncing' : ''}`} onClick={() => void toggle('like')} aria-label={`${liked ? 'いいね済み' : 'いいね'}${likeSyncing ? '、同期中' : ''}、${likeCount}件`} aria-pressed={liked} aria-busy={likeSyncing} disabled={likeSyncing} title={liked ? 'いいね済み' : 'いいね'}>
+      <button type="button" className={`post-action post-action-like ${liked ? 'is-active' : ''}`} onClick={() => void toggle('like')} aria-label={`${liked ? 'いいね済み' : 'いいね'}、${likeCount}件`} aria-pressed={liked} aria-busy={likeSyncing} disabled={likeSyncing} title={liked ? 'いいね済み' : 'いいね'}>
         <span className="like-icon-wrap" aria-hidden="true"><Icon className="like-heart-icon" name="heart" size={18} filled={liked} />{liked && <span className="like-state-check">✓</span>}</span>
         <span>{likeCount}</span>
-        <span className="like-sync-indicator" aria-hidden="true" />
       </button>
       <button type="button" className="post-action" onClick={() => onNavigate({ name: 'post', id: post.id })} aria-label={post.counts.comments ? 'コメント ' + post.counts.comments + '件' : 'コメントを開く'}><Icon name="message-circle" size={18} /><span>{post.counts.comments || 'コメント'}</span></button>
       <button type="button" className={`post-action ${bookmarked ? 'is-saved' : ''}`} onClick={() => void toggle('bookmark')} aria-label={bookmarked ? '保存を解除' : '投稿を保存'} aria-pressed={bookmarked}><Icon name="bookmark" size={18} filled={bookmarked} /><span>保存</span></button>
@@ -232,7 +230,7 @@ function AskAiDialog({ post, generationEnabled, onClose, onToast }: { post: Post
   };
   const close = () => { controller.current?.abort(); onClose(); };
   const feedback = async (rating: -1 | 1) => { if (!answer?.feedbackToken) return; try { await api('/api/ai/feedback', { method: 'POST', body: JSON.stringify({ feedbackToken: answer.feedbackToken, rating }) }); onToast({ message: 'フィードバックを送信しました', tone: 'success' }); } catch { onToast({ message: 'フィードバックを送信できませんでした', tone: 'error' }); } };
-  return <div className="dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }}><section className="dialog-shell ask-ai-dialog" role="dialog" aria-modal="true" aria-labelledby="ask-ai-title"><div className="dialog-header"><div><p className="eyebrow">Connect Ask AI</p><h2 id="ask-ai-title">この投稿について質問</h2></div><button type="button" className="icon-button" onClick={close} aria-label="閉じる"><Icon name="x" size={20} /></button></div>{!generationEnabled && <div className="ask-ai-progress" role="status">AI機能は現在準備中です。画面のみ確認できます。</div>}{hasImages && <fieldset className="ask-ai-media-mode"><legend>分析する内容</legend>{([['auto', '自動'], ['include', '画像も含める'], ['exclude', '本文のみ']] as const).map(([value, label]) => <label key={value}><input type="radio" name="mediaMode" value={value} checked={mediaMode === value} onChange={() => setMediaMode(value)} />{label}</label>)}</fieldset>}<textarea value={question} onChange={(event) => setQuestion(event.target.value)} maxLength={2000} placeholder="この投稿の要点は？" disabled={loading || !generationEnabled} />{loading && <div className="ask-ai-progress" role="status">投稿を確認し、回答を作成しています…</div>}{answer && <div className="ask-ai-answer" aria-live="polite">{answer.insufficientContext && !answer.answer ? <p>この質問に答えるために必要な情報をAIが利用できません。</p> : <p>{answer.answer}</p>}{answer.degraded && <small>画像の一部を利用せず、投稿本文を中心に分析しています。</small>}{answer.coverage.videosTotal > 0 && <small>この回答では動画内容は解析していません。</small>}{answer.coverage.contextTruncated && <small>一部の関連返信のみを参考にしています。</small>}{answer.feedbackToken && <div className="ask-ai-feedback" aria-label="回答へのフィードバック"><button type="button" onClick={() => void feedback(1)}>👍</button><button type="button" onClick={() => void feedback(-1)}>👎</button></div>}</div>}<div className="dialog-footer"><Button variant="ghost" onClick={loading ? () => { controller.current?.abort(); setLoading(false); } : close}>{loading ? 'キャンセル' : '閉じる'}</Button><Button variant="primary" disabled={!generationEnabled || loading || !question.trim()} onClick={() => void submit()}>{loading ? '分析中…' : generationEnabled ? '質問する' : '準備中'}</Button></div></section></div>;
+  return <div className="dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }}><section className="dialog-shell ask-ai-dialog" role="dialog" aria-modal="true" aria-labelledby="ask-ai-title"><div className="dialog-header"><div><p className="eyebrow">Connect Ask AI</p><h2 id="ask-ai-title">この投稿について質問</h2></div><button type="button" className="icon-button" onClick={close} aria-label="閉じる"><Icon name="x" size={20} /></button></div>{!generationEnabled && <div className="ask-ai-progress" role="status">AI機能は現在準備中です。画面のみ確認できます。</div>}{hasImages && <fieldset className="ask-ai-media-mode"><legend>分析する内容</legend>{([['auto', '自動'], ['include', '画像も含める'], ['exclude', '本文のみ']] as const).map(([value, label]) => <label key={value}><input type="radio" name="mediaMode" value={value} checked={mediaMode === value} onChange={() => setMediaMode(value)} />{label}</label>)}</fieldset>}<textarea value={question} onChange={(event) => setQuestion(event.target.value)} maxLength={2000} placeholder="この投稿の要点は？" disabled={loading || !generationEnabled} />{answer && <div className="ask-ai-answer" aria-live="polite">{answer.insufficientContext && !answer.answer ? <p>この質問に答えるために必要な情報をAIが利用できません。</p> : <p>{answer.answer}</p>}{answer.degraded && <small>画像の一部を利用せず、投稿本文を中心に分析しています。</small>}{answer.coverage.videosTotal > 0 && <small>この回答では動画内容は解析していません。</small>}{answer.coverage.contextTruncated && <small>一部の関連返信のみを参考にしています。</small>}{answer.feedbackToken && <div className="ask-ai-feedback" aria-label="回答へのフィードバック"><button type="button" onClick={() => void feedback(1)}>👍</button><button type="button" onClick={() => void feedback(-1)}>👎</button></div>}</div>}<div className="dialog-footer"><Button variant="ghost" onClick={loading ? () => { controller.current?.abort(); setLoading(false); } : close}>{loading ? 'キャンセル' : '閉じる'}</Button><Button variant="primary" disabled={!generationEnabled || loading || !question.trim()} onClick={() => void submit()}>{generationEnabled ? '質問する' : '準備中'}</Button></div></section></div>;
 }
 
 function Composer({ viewer, profile, onCreated, onToast }: { viewer: Viewer | null; profile: Profile | null; onCreated: (post: Post) => void; onToast: (toast: ToastState) => void }) {
@@ -260,7 +258,7 @@ function Composer({ viewer, profile, onCreated, onToast }: { viewer: Viewer | nu
   };
   return <>
     <section className="composer-card"><div className="composer-row">{viewer ? <Avatar profile={profile || { displayName: viewer.name, avatarUrl: viewer.image, avatarColor: 'var(--brand)' }} size="sm" /> : <span className="avatar avatar-sm avatar-placeholder">C</span>}<button type="button" className="composer-placeholder" onClick={() => setOpen(true)}>いまどうしてる？</button></div><div className="composer-footer"><span className="muted-small">短くても、あなたの言葉で。</span><Button variant="primary" onClick={() => setOpen(true)}><Icon name="plus" size={17} />新規ポスト</Button></div></section>
-    {open && <div className="dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setOpen(false); }}><section className="dialog-shell" role="dialog" aria-modal="true" aria-labelledby="compose-title"><div className="dialog-header"><h2 id="compose-title">新規ポスト</h2><button type="button" className="icon-button" onClick={() => setOpen(false)} aria-label="閉じる"><Icon name="x" size={20} /></button></div><textarea value={body} onChange={(event) => setBody(event.target.value)} placeholder="いまどうしてる？" maxLength={5000} autoFocus /><div className="dialog-footer"><span className="muted-small">{body.length}/5000</span><Button variant="primary" disabled={sending || !body.trim()} onClick={() => void submit()}>{sending ? '投稿中…' : '投稿する'}</Button></div></section></div>}
+    {open && <div className="dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setOpen(false); }}><section className="dialog-shell" role="dialog" aria-modal="true" aria-labelledby="compose-title"><div className="dialog-header"><h2 id="compose-title">新規ポスト</h2><button type="button" className="icon-button" onClick={() => setOpen(false)} aria-label="閉じる"><Icon name="x" size={20} /></button></div><textarea value={body} onChange={(event) => setBody(event.target.value)} placeholder="いまどうしてる？" maxLength={5000} autoFocus /><div className="dialog-footer"><span className="muted-small">{body.length}/5000</span><Button variant="primary" disabled={sending || !body.trim()} onClick={() => void submit()}>投稿する</Button></div></section></div>}
   </>;
 }
 
@@ -269,10 +267,9 @@ function Feed({ posts, viewer, viewerProfile, nextCursor, loading, onLoadMore, o
     <Composer viewer={viewer} profile={viewerProfile} onCreated={onCreated} onToast={onToast} />
     <Tabs items={[{ key: 'recommended', label: 'おすすめ' }, { key: 'friends', label: '友達' }]} value={mode} onChange={onModeChange} label="フィード切り替え" />
     <section className="feed" aria-label="投稿一覧">
-      {loading && !posts.length && <><Skeleton /><Skeleton /></>}
       {!loading && !posts.length && <div className="empty-state"><Icon className="empty-icon" name="search" size={30} /><h2>まだ投稿がありません</h2><p>検索したり、友達を見つけたりして会話を始めましょう。</p></div>}
       {posts.map((post) => <PostCard key={post.id} post={post} viewer={viewer} onToast={onToast} onNavigate={onNavigate} onLikeChange={onLikeChange} />)}
-      {nextCursor && <Button variant="soft" className="load-more" onClick={onLoadMore} disabled={loading}>{loading ? '読み込み中…' : 'さらに読み込む'}</Button>}
+      {nextCursor && <Button variant="soft" className="load-more" onClick={onLoadMore} disabled={loading}>さらに読み込む</Button>}
     </section>
   </>;
 }
@@ -283,14 +280,14 @@ function SearchPage({ onNavigate, onToast }: { onNavigate: (route: Route) => voi
   const [tab, setTab] = useState('all');
   const [posts, setPosts] = useState<Post[]>([]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [, setLoading] = useState(false);
   const load = useCallback(async (nextQuery = query, nextTab = tab) => { setSubmitted(nextQuery); if (!nextQuery.trim()) { setPosts([]); setProfiles([]); return; } setLoading(true); try { const result = await api<{ posts: Post[]; profiles: Profile[] }>(`/api/search?query=${encodeURIComponent(nextQuery.trim())}&tab=${encodeURIComponent(nextTab)}`); setPosts(result.posts || []); setProfiles(result.profiles || []); } catch { onToast({ message: '検索に失敗しました', tone: 'error' }); } finally { setLoading(false); } }, [onToast, query, tab]);
   useEffect((): (() => void) | undefined => {
     if (!query.trim()) return undefined;
     const timer = window.setTimeout((): void => { void load(query, tab); }, 300);
     return (): void => { window.clearTimeout(timer); };
   }, [query, tab]);
-  return <div className="page-stack"><div className="section-heading"><div><p className="eyebrow">見つける</p><h1>探す</h1></div></div><SearchField value={query} onChange={setQuery} onSubmit={() => void load()} autoFocus /><Tabs items={[{ key: 'all', label: 'すべて' }, { key: 'posts', label: '投稿' }, { key: 'users', label: 'ユーザー' }]} value={tab} onChange={setTab} label="検索結果の種類" />{loading && <><Skeleton /><Skeleton /></>}{submitted && !loading && <><p className="result-caption">「{submitted}」の検索結果</p>{profiles.length > 0 && tab !== 'posts' && <section className="result-list" aria-label="ユーザー検索結果">{profiles.map((profile) => <button type="button" className="profile-result" key={profile.id} onClick={() => onNavigate({ name: 'profile', id: profile.id })}><Avatar profile={profile} size="sm" /><span><strong>{profile.displayName}</strong><small>@{profile.username}</small></span><Icon className="result-arrow" name="arrow-right" size={18} /></button>)}</section>}{posts.length > 0 && <section className="feed" aria-label="検索結果の投稿">{posts.map((post) => <PostCard key={post.id} post={post} viewer={null} onToast={onToast} onNavigate={onNavigate} />)}</section>}{!profiles.length && !posts.length && <div className="empty-state"><Icon className="empty-icon" name="search" size={30} /><h2>見つかりませんでした</h2><p>別のキーワードで試してみてください。</p></div>}</>}{!submitted && <div className="search-guide"><Icon className="guide-icon" name="search" size={30} /><h2>投稿と人を探す</h2><p>気になる言葉を入力すると、公開されている過去の投稿も表示されます。</p></div>}</div>;
+  return <div className="page-stack"><div className="section-heading"><div><p className="eyebrow">見つける</p><h1>探す</h1></div></div><SearchField value={query} onChange={setQuery} onSubmit={() => void load()} autoFocus /><Tabs items={[{ key: 'all', label: 'すべて' }, { key: 'posts', label: '投稿' }, { key: 'users', label: 'ユーザー' }]} value={tab} onChange={setTab} label="検索結果の種類" />{submitted && <><p className="result-caption">「{submitted}」の検索結果</p>{profiles.length > 0 && tab !== 'posts' && <section className="result-list" aria-label="ユーザー検索結果">{profiles.map((profile) => <button type="button" className="profile-result" key={profile.id} onClick={() => onNavigate({ name: 'profile', id: profile.id })}><Avatar profile={profile} size="sm" /><span><strong>{profile.displayName}</strong><small>@{profile.username}</small></span><Icon className="result-arrow" name="arrow-right" size={18} /></button>)}</section>}{posts.length > 0 && <section className="feed" aria-label="検索結果の投稿">{posts.map((post) => <PostCard key={post.id} post={post} viewer={null} onToast={onToast} onNavigate={onNavigate} />)}</section>}{!profiles.length && !posts.length && <div className="empty-state"><Icon className="empty-icon" name="search" size={30} /><h2>見つかりませんでした</h2><p>別のキーワードで試してみてください。</p></div>}</>}{!submitted && <div className="search-guide"><Icon className="guide-icon" name="search" size={30} /><h2>投稿と人を探す</h2><p>気になる言葉を入力すると、公開されている過去の投稿も表示されます。</p></div>}</div>;
 }
 
 function ProfileEditor({ profile, onClose, onSaved, onToast }: { profile: Profile; onClose: () => void; onSaved: (profile: Profile) => void; onToast: (toast: ToastState) => void }) {
@@ -338,7 +335,7 @@ function ProfilePage({ profileId, viewer, onNavigate, onToast, onProfileUpdated,
   const [profile, setProfile] = useState<Profile | null>(null);
   const [posts, setPosts] = useState<Post[]>([]);
   const [query, setQuery] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [, setLoading] = useState(true);
   const [editing, setEditing] = useState(false);
   const load = useCallback(async (term = query) => {
     if (!target) return;
@@ -377,22 +374,139 @@ function ProfilePage({ profileId, viewer, onNavigate, onToast, onProfileUpdated,
     setPosts((current) => current.map((post) => post.id === postId ? { ...post, liked, counts: { ...post.counts, likes: likeCount } } : post));
     onLikeChange(postId, liked, likeCount);
   };
-  return <div className="page-stack">{loading && !profile ? <><Skeleton lines={2} /><Skeleton /></> : profile && <><section className="profile-hero"><div className="profile-hero-top"><Avatar profile={profile} size="lg" /><div><h1>{profile.displayName}</h1><p>@{profile.username}</p></div>{viewer?.id === profile.id && <Button variant="soft" onClick={() => setEditing(true)}>プロフィールを編集</Button>}</div>{profile.bio && <p className="profile-bio">{profile.bio}</p>}</section><section className="profile-post-search" aria-label={`${profile.displayName}の過去の投稿を検索`}><p className="eyebrow">このユーザーの過去のポスト</p><h2>投稿を検索</h2><SearchField value={query} onChange={setQuery} onSubmit={() => void load()} placeholder={`${profile.displayName}の投稿を検索`} /><p className="result-caption">{query ? `「${query}」に一致する ${profile.displayName} の投稿` : '最近の投稿'}</p></section>{posts.length ? <section className="feed">{posts.map((post) => <PostCard key={post.id} post={post} viewer={viewer} onToast={onToast} onNavigate={onNavigate} onLikeChange={updatePostLike} />)}</section> : <div className="empty-state"><h2>{query ? '一致する投稿はありません' : '投稿はまだありません'}</h2><p>{query ? '別のキーワードで試してみてください。' : '新しい投稿がここに表示されます。'}</p></div>}{editing && <ProfileEditor profile={profile} onClose={() => setEditing(false)} onSaved={saved} onToast={onToast} />}</>}</div>;
+  return <div className="page-stack">{profile && <><section className="profile-hero"><div className="profile-hero-top"><Avatar profile={profile} size="lg" /><div><h1>{profile.displayName}</h1><p>@{profile.username}</p></div>{viewer?.id === profile.id && <Button variant="soft" onClick={() => setEditing(true)}>プロフィールを編集</Button>}</div>{profile.bio && <p className="profile-bio">{profile.bio}</p>}</section><section className="profile-post-search" aria-label={`${profile.displayName}の過去の投稿を検索`}><p className="eyebrow">このユーザーの過去のポスト</p><h2>投稿を検索</h2><SearchField value={query} onChange={setQuery} onSubmit={() => void load()} placeholder={`${profile.displayName}の投稿を検索`} /><p className="result-caption">{query ? `「${query}」に一致する ${profile.displayName} の投稿` : '最近の投稿'}</p></section>{posts.length ? <section className="feed">{posts.map((post) => <PostCard key={post.id} post={post} viewer={viewer} onToast={onToast} onNavigate={onNavigate} onLikeChange={updatePostLike} />)}</section> : <div className="empty-state"><h2>{query ? '一致する投稿はありません' : '投稿はまだありません'}</h2><p>{query ? '別のキーワードで試してみてください。' : '新しい投稿がここに表示されます。'}</p></div>}{editing && <ProfileEditor profile={profile} onClose={() => setEditing(false)} onSaved={saved} onToast={onToast} />}</>}</div>;
+}
+
+type D1Comment = {
+  id: string;
+  authorId?: string;
+  author?: Profile;
+  body: string;
+  parentCommentId?: string | null;
+  media?: Array<{ kind: string; url: string; mimeType: string; key: string }>;
+};
+
+function D1Comments({ postId, viewer, initialComments, onToast }: {
+  postId: string;
+  viewer: Viewer | null;
+  initialComments: D1Comment[];
+  onToast: (toast: ToastState) => void;
+}) {
+  const [comments, setComments] = useState(initialComments);
+  const [body, setBody] = useState('');
+  const [files, setFiles] = useState<File[]>([]);
+  const [previewUrls, setPreviewUrls] = useState<string[]>([]);
+  const [reply, setReply] = useState<D1Comment | null>(null);
+  const [sending, setSending] = useState(false);
+  const pending = useRef(false);
+  const requestId = useRef(crypto.randomUUID());
+  const textarea = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const urls = files.map(file => URL.createObjectURL(file));
+    setPreviewUrls(urls);
+    return () => urls.forEach(url => URL.revokeObjectURL(url));
+  }, [files]);
+
+  function editDraft(update: () => void) {
+    if (pending.current) return;
+    requestId.current = crypto.randomUUID();
+    update();
+  }
+
+  async function submit() {
+    if (!viewer || pending.current || (!body.trim() && !files.length)) return;
+    pending.current = true;
+    setSending(true);
+    const id = requestId.current;
+    try {
+      const images = await uploadAttachmentsInOrder(files, async (file, index) => {
+        const suffix = file.type.split('/')[1]?.replace(/^jpeg$/, 'jpg') || 'png';
+        const key = `d1-comment-media/${viewer.id}/${postId}/${id}/image_${index}.${suffix}`;
+        const upload = await fetch('/media/' + key, { method: 'PUT', credentials: 'same-origin',
+          headers: { 'Content-Type': file.type }, body: file });
+        if (!upload.ok) throw new Error('comment_media_upload_failed');
+        return createAttachmentRecord(file, '/media/' + key, { storagePath: key });
+      }, async () => {
+        // Keep completed immutable objects for retry under the same request ID.
+      });
+      const record = await api<D1Comment>(`/api/posts/${encodeURIComponent(postId)}/comments`, {
+        method: 'POST', body: JSON.stringify({ id, body, parentCommentId: reply?.id || null,
+          mediaKeys: images.map(image => image.storagePath) }),
+      });
+      setComments(current => current.some(comment => comment.id === record.id) ? current : [...current, {
+        ...record, author: { id: viewer.id, displayName: viewer.name, username: viewer.name, avatarUrl: viewer.image },
+      }]);
+      requestId.current = crypto.randomUUID();
+      setBody('');
+      setFiles([]);
+      setReply(null);
+    } catch {
+      onToast({ message: 'コメントできませんでした。もう一度お試しください。', tone: 'error' });
+    } finally {
+      pending.current = false;
+      setSending(false);
+    }
+  }
+
+  return <section className="comment-box">
+    <h2>コメント</h2>
+    {comments.map(comment => <article key={comment.id} className={comment.parentCommentId ? 'd1-comment d1-comment-reply' : 'd1-comment'}>
+      <strong>{comment.author?.displayName || '不明なユーザー'}</strong>
+      {comment.parentCommentId && <small>　返信</small>}
+      <p>{comment.body}</p>
+      <div className="d1-comment-media">{(comment.media || []).map(image => <img key={image.key} src={image.url} alt="コメント画像" loading="lazy" decoding="async" />)}</div>
+      {viewer && <Button variant="ghost" disabled={sending} onClick={() => editDraft(() => { setReply(comment); textarea.current?.focus(); })}>返信</Button>}
+    </article>)}
+    {viewer && <form onSubmit={event => { event.preventDefault(); void submit(); }}>
+      {reply && <div className="comment-footer"><span>{reply.author?.displayName || 'コメント'}に返信</span><Button type="button" variant="ghost" disabled={sending} onClick={() => editDraft(() => setReply(null))}>返信を取り消す</Button></div>}
+      <textarea ref={textarea} value={body} readOnly={sending} onChange={event => editDraft(() => setBody(event.target.value))} placeholder="ひとこと残す" maxLength={2000} />
+      <div className="d1-comment-media">{previewUrls.map((url, index) => <div key={url}>
+        <img src={url} alt={files[index]?.name || '添付画像'} />
+        <Button type="button" variant="ghost" aria-label={`${files[index]?.name || '画像'}を削除`} disabled={sending} onClick={() => editDraft(() => setFiles(current => current.filter((_, offset) => offset !== index)))}>削除</Button>
+      </div>)}</div>
+      <div className="comment-footer">
+        <label>画像を添付<input type="file" multiple accept="image/jpeg,image/png,image/gif,image/webp,image/avif,image/bmp,image/heic,image/heif" disabled={sending}
+          onChange={event => {
+            const selected = Array.from(event.target.files || []);
+            event.target.value = '';
+            if (selected.length + files.length > 10 || selected.some(file => !file.size || file.size > 15 * 1024 * 1024 || !/^image\/(?:jpeg|png|gif|webp|avif|bmp|heic|heif)$/.test(file.type))) {
+              onToast({ message: '画像は1枚15MB以下、最大10枚まで添付できます。', tone: 'error' });
+              return;
+            }
+            editDraft(() => setFiles(current => [...current, ...selected]));
+          }} /></label>
+        <Button type="submit" variant="primary" disabled={sending || (!body.trim() && !files.length)}>コメントする</Button>
+      </div>
+    </form>}
+  </section>;
 }
 
 function PostDetail({ postId, viewer, onNavigate, onToast, onLikeChange }: { postId?: string; viewer: Viewer | null; onNavigate: (route: Route) => void; onToast: (toast: ToastState) => void; onLikeChange: PostLikeChange }) {
-  const [post, setPost] = useState<Post | null>(null);
-  const [comment, setComment] = useState('');
-  const [loading, setLoading] = useState(true);
-  useEffect(() => { if (!postId) return; void api<{ post: Post }>(`/api/posts/${encodeURIComponent(postId)}`).then((result) => setPost(result.post)).catch(() => onToast({ message: '投稿を読み込めませんでした', tone: 'error' })).finally(() => setLoading(false)); }, [onToast, postId]);
+  const [detail, setDetail] = useState<{ post: Post; comments: D1Comment[]; commentsSource?: string } | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!postId) return;
+    const controller = new AbortController();
+    void api<{ post: Post; comments: D1Comment[]; commentsSource?: string }>(`/api/posts/${encodeURIComponent(postId)}`, { signal: controller.signal })
+      .then(result => { if (!controller.signal.aborted) setDetail(result); })
+      .catch(() => { if (!controller.signal.aborted) setFailed(true); });
+    return () => controller.abort();
+  }, [postId]);
   const updatePostLike: PostLikeChange = (changedPostId, liked, likeCount) => {
-    setPost((current) => current?.id === changedPostId ? { ...current, liked, counts: { ...current.counts, likes: likeCount } } : current);
+    setDetail(current => current?.post.id === changedPostId ? {
+      ...current, post: { ...current.post, liked, counts: { ...current.post.counts, likes: likeCount } },
+    } : current);
     onLikeChange(changedPostId, liked, likeCount);
   };
-  const submit = async () => { if (!viewer) { onToast({ message: 'コメントするにはログインしてください', tone: 'error' }); return; } if (!comment.trim() || !postId) return; try { await api(`/api/posts/${encodeURIComponent(postId)}/comments`, { method: 'POST', body: JSON.stringify({ body: comment.trim() }) }); setComment(''); onToast({ message: 'コメントしました', tone: 'success' }); } catch { onToast({ message: 'コメントできませんでした', tone: 'error' }); } };
-  if (loading) return <Skeleton />;
-  if (!post) return <div className="empty-state"><h2>投稿が見つかりません</h2><Button variant="soft" onClick={() => onNavigate({ name: 'home' })}>ホームへ戻る</Button></div>;
-  return <div className="page-stack"><button type="button" className="back-link" onClick={() => window.history.back()}><Icon name="arrow-left" size={18} />戻る</button><PostCard post={post} viewer={viewer} onToast={onToast} onNavigate={onNavigate} onLikeChange={updatePostLike} /><section className="comment-box"><h2>コメント</h2><textarea value={comment} onChange={(event) => setComment(event.target.value)} placeholder="ひとこと残す" maxLength={2000} /><div className="comment-footer"><span className="muted-small">会話は穏やかに。</span><Button variant="primary" onClick={() => void submit()} disabled={!comment.trim()}>コメントする</Button></div></section></div>;
+  if (!detail && !failed) return null;
+  if (!detail || !postId) return <div className="empty-state"><h2>投稿が見つかりません</h2><Button variant="soft" onClick={() => onNavigate({ name: 'home' })}>ホームへ戻る</Button></div>;
+  return <div className="page-stack">
+    <button type="button" className="back-link" onClick={() => window.history.back()}><Icon name="arrow-left" size={18} />戻る</button>
+    <PostCard post={detail.post} viewer={viewer} onToast={onToast} onNavigate={onNavigate} onLikeChange={updatePostLike} />
+    {detail.commentsSource === 'firestore'
+      ? <a className="back-link" href={`https://sns-app-ashen.vercel.app/#/post/${encodeURIComponent(postId)}`}>Connectでコメントを見る</a>
+      : <D1Comments postId={postId} viewer={viewer} initialComments={detail.comments || []} onToast={onToast} />}
+  </div>;
 }
 
 function LoginPage({ onLogin, onToast }: { onLogin: (viewer: Viewer) => void; onToast: (toast: ToastState) => void }) {
@@ -470,7 +584,7 @@ function App() {
   const login = (nextViewer: Viewer) => { setViewer(nextViewer); void loadBootstrap(); navigate({ name: 'home' }); setToast({ message: 'ログインしました', tone: 'success' }); };
   const logout = async () => { try { await api('/api/auth/sign-out', { method: 'POST' }); } finally { setViewer(null); setViewerProfile(null); navigate({ name: 'home' }); setToast({ message: 'ログアウトしました', tone: 'success' }); } };
   const title = route.name === 'home' ? 'ホーム' : route.name === 'explore' ? '探す' : route.name === 'profile' ? 'プロフィール' : route.name === 'post' ? '投稿' : route.name === 'friends' ? '友達' : route.name === 'notifications' ? '通知' : route.name === 'settings' ? '設定' : 'ログイン';
-  const content = route.name === 'home' ? <><div className="section-heading"><div><p className="eyebrow">あなたのタイムライン</p><h1>ホーム</h1></div><Button variant="primary" className="desktop-compose" onClick={() => document.querySelector<HTMLButtonElement>('.composer-placeholder')?.click()}><Icon name="plus" size={17} />新規ポスト</Button></div><Feed posts={posts} viewer={viewer} viewerProfile={viewerProfile} nextCursor={nextCursor} loading={loading} onLoadMore={() => void loadFeed(nextCursor, false)} onCreated={addCreated} onToast={setToast} onNavigate={navigate} mode={feedMode} onModeChange={setFeedMode} onLikeChange={updatePostLike} /></> : route.name === 'explore' ? <SearchPage onNavigate={navigate} onToast={setToast} /> : route.name === 'profile' ? <ProfilePage profileId={route.id} viewer={viewer} onNavigate={navigate} onToast={setToast} onProfileUpdated={onProfileUpdated} onLikeChange={updatePostLike} /> : route.name === 'post' ? <PostDetail postId={route.id} viewer={viewer} onNavigate={navigate} onToast={setToast} onLikeChange={updatePostLike} /> : route.name === 'settings' ? <AiSettings viewer={viewer} onNavigate={navigate} onToast={setToast} /> : route.name === 'login' ? <LoginPage onLogin={login} onToast={setToast} /> : <div className="empty-state"><Icon className="empty-icon" name={route.name === 'notifications' ? 'bell' : 'users'} size={30} /><h2>{title}</h2><p>ここは軽い操作をまとめる場所です。必要な情報だけを表示します。</p>{route.name === 'friends' && !viewer && <Button variant="primary" onClick={() => navigate({ name: 'login' })}>ログイン</Button>}</div>;
+  const content = route.name === 'home' ? <><div className="section-heading"><div><p className="eyebrow">あなたのタイムライン</p><h1>ホーム</h1></div><Button variant="primary" className="desktop-compose" onClick={() => document.querySelector<HTMLButtonElement>('.composer-placeholder')?.click()}><Icon name="plus" size={17} />新規ポスト</Button></div><Feed posts={posts} viewer={viewer} viewerProfile={viewerProfile} nextCursor={nextCursor} loading={loading} onLoadMore={() => void loadFeed(nextCursor, false)} onCreated={addCreated} onToast={setToast} onNavigate={navigate} mode={feedMode} onModeChange={setFeedMode} onLikeChange={updatePostLike} /></> : route.name === 'explore' ? <SearchPage onNavigate={navigate} onToast={setToast} /> : route.name === 'profile' ? <ProfilePage profileId={route.id} viewer={viewer} onNavigate={navigate} onToast={setToast} onProfileUpdated={onProfileUpdated} onLikeChange={updatePostLike} /> : route.name === 'post' ? <PostDetail key={`${viewer?.id || "guest"}:${route.id}`} postId={route.id} viewer={viewer} onNavigate={navigate} onToast={setToast} onLikeChange={updatePostLike} /> : route.name === 'settings' ? <AiSettings viewer={viewer} onNavigate={navigate} onToast={setToast} /> : route.name === 'login' ? <LoginPage onLogin={login} onToast={setToast} /> : <div className="empty-state"><Icon className="empty-icon" name={route.name === 'notifications' ? 'bell' : 'users'} size={30} /><h2>{title}</h2><p>ここは軽い操作をまとめる場所です。必要な情報だけを表示します。</p>{route.name === 'friends' && !viewer && <Button variant="primary" onClick={() => navigate({ name: 'login' })}>ログイン</Button>}</div>;
   if (route.name === 'login') return <AiAvailabilityContext.Provider value={aiAvailability}><main className="auth-layout"><LoginPage onLogin={login} onToast={setToast} />{toast && <Toast toast={toast} />}</main></AiAvailabilityContext.Provider>;
   return <AiAvailabilityContext.Provider value={aiAvailability}><><div className="app-shell"><a className="skip-link" href="#main-content">本文へ移動</a><header className="topbar"><a className="brand" href="#/feed" aria-label="Connect ホーム"><span className="brand-mark">C</span><span className="brand-name">Connect</span></a><div className="topbar-actions"><button type="button" className="icon-button" aria-label="通知" title="通知" onClick={() => navigate({ name: 'notifications' })}><Icon name="bell" size={20} /></button>{viewer ? <details className="account-menu"><summary className="avatar-button" aria-label="アカウントメニュー"><Avatar profile={viewerProfile || { displayName: viewer.name, avatarUrl: viewer.image, avatarColor: 'var(--brand)' }} size="sm" /></summary><div className="menu-popover account-popover"><button type="button" onClick={() => navigate({ name: 'profile', id: viewer.id })}>プロフィール</button><button type="button" onClick={() => void logout()}>ログアウト</button></div></details> : <Button variant="soft" onClick={() => navigate({ name: 'login' })}>ログイン</Button>}</div></header><div className="app-layout"><aside className="sidebar" aria-label="メインナビゲーション"><nav className="sidebar-nav">{navItems.map((item) => <button type="button" key={item.name} className={`nav-button ${route.name === item.name ? 'is-active' : ''}`} onClick={() => navigate({ name: item.name })}><span className="nav-icon"><Icon name={item.icon} size={20} /></span><span>{item.label}</span></button>)}<button type="button" className={`nav-button ${route.name === 'settings' ? 'is-active' : ''}`} onClick={() => navigate({ name: 'settings' })}><span className="nav-icon"><Icon name="settings" size={20} /></span><span>設定</span></button></nav><Button variant="primary" className="compose-button" onClick={() => document.querySelector<HTMLButtonElement>('.composer-placeholder')?.click()}><Icon name="plus" size={18} /><span>新規ポスト</span></Button></aside><main id="main-content" className="main-column" tabIndex={-1}>{content}</main><aside className="context-column" aria-label="サイド情報"><section className="context-card"><p className="eyebrow">今日のConnect</p><h2>気になる話題から、ゆっくり。</h2><p>本文と投稿者を中心に、必要な操作だけを近くに置いています。</p></section><section className="context-card subtle"><p className="eyebrow">操作のヒント</p><p>検索は全体にもプロフィール内にも使えます。軽い操作はその場で完了します。</p></section></aside></div>{toast && <Toast toast={toast} />}{new URLSearchParams(window.location.search).has('metrics') && <div className="metrics-panel" aria-label="実測メトリクス">LCP {rum.lcp ?? '—'}ms · INP {rum.inp ?? '—'}ms · CLS {rum.cls} · TTFB {rum.ttfb ?? '—'}ms · JS {rum.jsBytes}B · IMG {rum.imageBytes}B · {database ? 'D1' : 'preview'}</div>}</div><nav className="bottom-nav" aria-label="モバイルナビゲーション">{navItems.slice(0, 4).map((item) => <button type="button" key={item.name} className={`bottom-nav-button ${route.name === item.name ? 'is-active' : ''}`} onClick={() => navigate({ name: item.name })}><Icon name={item.icon} size={20} /><small>{item.label}</small></button>)}</nav></></AiAvailabilityContext.Provider>;
 }

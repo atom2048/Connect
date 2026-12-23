@@ -252,7 +252,6 @@ async function openAskAiDialog(postId: string, hasImages: boolean, options: AskA
         <label class="ask-ai-question-label" for="ask-ai-question">質問</label>
         <textarea class="form-input ask-ai-question" id="ask-ai-question" maxlength="2000" rows="4" placeholder="${options.placeholder || 'この投稿の要点は？'}"></textarea>
         <div class="ask-ai-error" role="alert" hidden></div>
-        <div class="ask-ai-progress" role="status" hidden>投稿を確認し、回答を作成しています…</div>
         <section class="ask-ai-result" aria-live="polite" hidden>
           <div class="ask-ai-answer"></div>
           <div class="ask-ai-coverage"></div>
@@ -266,7 +265,6 @@ async function openAskAiDialog(postId: string, hasImages: boolean, options: AskA
   const cancelButton = overlay.querySelector<HTMLButtonElement>('.ask-ai-cancel');
   const submitButton = overlay.querySelector<HTMLButtonElement>('.ask-ai-submit');
   const question = overlay.querySelector<HTMLTextAreaElement>('#ask-ai-question');
-  const progress = overlay.querySelector<HTMLElement>('.ask-ai-progress');
   const error = overlay.querySelector<HTMLElement>('.ask-ai-error');
   const result = overlay.querySelector<HTMLElement>('.ask-ai-result');
   const answer = overlay.querySelector<HTMLElement>('.ask-ai-answer');
@@ -308,7 +306,6 @@ async function openAskAiDialog(postId: string, hasImages: boolean, options: AskA
     if (loading) {
       controller?.abort();
       loading = false;
-      if (progress) progress.hidden = true;
       if (submitButton) { submitButton.disabled = false; submitButton.textContent = '質問する'; }
       if (cancelButton) cancelButton.textContent = '閉じる';
       return;
@@ -324,7 +321,6 @@ async function openAskAiDialog(postId: string, hasImages: boolean, options: AskA
     submitButton.disabled = true;
     submitButton.textContent = '分析中…';
     if (cancelButton) cancelButton.textContent = 'キャンセル';
-    if (progress) progress.hidden = false;
     if (error) error.hidden = true;
     if (result) result.hidden = true;
     try {
@@ -377,7 +373,6 @@ async function openAskAiDialog(postId: string, hasImages: boolean, options: AskA
     } finally {
       loading = false;
       controller = null;
-      if (progress) progress.hidden = true;
       submitButton.disabled = false;
       if (cancelButton) cancelButton.textContent = '閉じる';
     }

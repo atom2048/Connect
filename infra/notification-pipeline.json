@@ -19,7 +19,7 @@
       },
       "dispatchDeadlineSeconds": 20,
       "worker": "processPushDeliveryTask",
-      "taskKinds": ["expand", "send"]
+      "taskKinds": ["expand", "send", "publish-post"]
     }
   ],
   "scheduler": {

@@ -233,3 +233,53 @@ describe('authenticated user R2 media upload', () => {
     expect(put).toHaveBeenCalledOnce();
   });
 });
+
+describe('comment media authorization', () => {
+  const key = 'comment-media/synthetic-viewer/post-1/comment-1/picture.png';
+  const request = new Request('https://worker.example.invalid/media/' + key);
+  const resource = (fields: Record<string, unknown>) => Response.json({ fields });
+  const string = (value: string) => ({ stringValue: value });
+
+  it('requires a matching comment attachment and rechecks publication, visibility and deletion', async () => {
+    const { env } = uploadEnvironment();
+    env.FIREBASE_PROJECT_ID = 'demo-connect-ux';
+    const allowed = vi.fn(async () => ({ allowed: 1 }));
+    env.DB = { prepare: () => ({ bind: () => ({ first: allowed }) }) } as unknown as Env['DB'];
+    const head = vi.fn(async () => ({
+      writeHttpMetadata: (headers: Headers) => headers.set('Content-Type', 'image/png'),
+      httpEtag: '"picture"', size: 7,
+    }));
+    env.MEDIA!.head = head as unknown as R2Bucket['head'];
+    vi.stubGlobal('fetch', vi.fn(async input => {
+      const path = String(input);
+      if (path.endsWith('/posts/post-1')) return resource({ userId: string('synthetic-viewer'), visibility: string('public') });
+      return resource({
+        userId: string('synthetic-viewer'), postId: string('post-1'),
+        attachments: { arrayValue: { values: [{ mapValue: { fields: { storagePath: string(key), url: string('/media/' + key) } } }] } },
+      });
+    }));
+    try {
+      const headRequest = new Request(request.url, { method: 'HEAD' });
+      expect((await media(headRequest, env, key)).status).toBe(200);
+      expect(head).toHaveBeenCalledWith(key);
+      const fetchMock = vi.mocked(fetch);
+      fetchMock.mockResolvedValueOnce(resource({ userId: string('synthetic-viewer'), scheduledAt: { timestampValue: '2999-01-01T00:00:00Z' } }));
+      expect((await media(headRequest, env, key)).status).toBe(404);
+      fetchMock.mockResolvedValueOnce(resource({ userId: string('other-person'), visibility: string('private') }));
+      expect((await media(headRequest, env, key)).status).toBe(404);
+      fetchMock.mockResolvedValueOnce(resource({ userId: string('synthetic-viewer') })).mockResolvedValueOnce(resource({ userId: string('synthetic-viewer'), postId: string('wrong-post') }));
+      expect((await media(headRequest, env, key)).status).toBe(404);
+      expect(head).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('permits uploads only in the authenticated owner namespace', async () => {
+    const { env, put } = uploadEnvironment();
+    const upload = new Request(request.url, { method: 'PUT', headers: authHeaders({ 'Content-Type': 'image/png', 'Content-Length': '3' }), body: 'png' });
+    expect((await media(upload, env, key.replace('synthetic-viewer', 'other-person'))).status).toBe(422);
+    expect((await media(upload, env, key)).status).toBe(201);
+    expect(put).toHaveBeenCalledOnce();
+  });
+});

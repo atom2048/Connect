@@ -39,9 +39,15 @@ describe('Cloudflare canonical identity contract', () => {
     expect(productionFixturePredicate('p')).toContain("NOT LIKE 'ask ai vision production synthetic test:%'");
   });
 
-  it('keeps Firebase/Vercel out of the Cloudflare Worker runtime', async () => {
-    const source = await readFile(new URL('../worker/index.ts', import.meta.url), 'utf8');
-    expect(source).not.toMatch(/(?:from|require\s*\()\s*['"`][^'"`]*(?:firebase|vercel)/i);
+  it('keeps Firebase and Vercel runtime packages out of the Worker and its Firestore REST adapter', async () => {
+    const files = ['../worker/index.ts', '../worker/firebaseComments.ts', '../worker/commentMedia.ts'];
+    const sources = await Promise.all(files.map(file => readFile(new URL(file, import.meta.url), 'utf8')));
+    const imports = sources.flatMap(source => Array.from(
+      source.matchAll(/(?:from\s*|import\s*\(\s*|require\s*\(\s*)['"`]([^'"`]+)['"`]/g),
+      match => match[1],
+    ));
+    expect(imports).toContain('./firebaseComments');
+    expect(imports.filter(name => /^(?:firebase(?:-admin|-functions)?|vercel|@firebase|@vercel)(?:\/|$)/i.test(name))).toEqual([]);
   });
 
   it('allows the approved frontend origin to read a public post-detail response directly from the Worker', async () => {

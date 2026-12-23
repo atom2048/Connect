@@ -103,7 +103,7 @@ describe('post author avatar regressions', () => {
     expect(card).toContain('src="/media/profiles/author/avatar.webp"');
   });
 
-  it('keeps both composer avatars in sync with the current Worker profile and shows a placeholder while loading', () => {
+  it('keeps both composer avatars in sync with the current Worker profile and keeps a static avatar placeholder until the profile arrives', () => {
     const workerProfile = mergeLatestDisplayProfile(
       { uid: 'viewer', displayName: 'Aki', photoURL: 'https://firebasestorage.googleapis.com/v0/b/old/avatar' },
       { uid: 'viewer', photoURL: '/media/viewer/profiles/avatar_latest.webp' },
@@ -115,7 +115,7 @@ describe('post author avatar regressions', () => {
     expect(markup).not.toContain('id="post-image-file" accept=');
 
     const loadingMarkup = renderCreatePostForm({ uid: 'viewer', displayName: 'Aki' }, { avatarLoading: true });
-    expect((loadingMarkup.match(/class="avatar-fallback avatar-image-placeholder skeleton-avatar"/g) || [])).toHaveLength(2);
+    expect((loadingMarkup.match(/class="avatar-fallback avatar-image-placeholder"/g) || [])).toHaveLength(2);
     expect(loadingMarkup).not.toContain('>A</div>');
 
     composerAvatarNodes.splice(0, composerAvatarNodes.length, makeComposerAvatarNode(), makeComposerAvatarNode());
@@ -124,7 +124,7 @@ describe('post author avatar regressions', () => {
     expect(composerAvatarNodes.every((node) => node.href === '#/profile/viewer')).toBe(true);
 
     updateCurrentUserComposerAvatars(null);
-    expect(composerAvatarNodes.every((node) => node.innerHTML.includes('skeleton-avatar'))).toBe(true);
+    expect(composerAvatarNodes.every((node) => node.innerHTML.includes('avatar-image-placeholder'))).toBe(true);
     expect(composerAvatarNodes.every((node) => node.href === '')).toBe(true);
   });
 
@@ -144,7 +144,7 @@ describe('post author avatar regressions', () => {
     expect(database).toContain('getDisplayUserProfilesByIds(authorIds)');
     expect(home).toContain('getDisplayUserProfile(uid)');
     expect(home).toContain("getDisplayUserProfile(original.userId || '')");
-    expect(home).toContain('getDisplayUserProfile(data.userId)');
+    expect(home).toMatch(/getDisplayUserProfile\(record\.userId/);
     expect(home).toContain('getDisplayUserProfilesByIds(likes.map');
     expect(explore).toContain('getDisplayUserProfile(uid)');
     expect(profile).toContain('getDisplayUserProfile(uid)');

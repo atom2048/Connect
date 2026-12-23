@@ -47,7 +47,7 @@ describe('social interaction UX contract', () => {
     expect(home).toContain('comment.dataset.commentUserId !== currentUser.uid');
     expect(home).toContain('updateComment(commentId, currentUser.uid, { text: nextText })');
     expect(rules).toContain("function isCommentContentUpdate()");
-    expect(rules).toContain("allow update: if isCommentContentUpdate() || isCommentLikeMetricUpdate();");
+    expect(rules).toContain("allow update: if mayReadCommentsOn(resource.data.postId) && (isCommentContentUpdate() || isCommentLikeMetricUpdate());");
   });
 
   it('keeps settings reachable from the Legacy header and React sidebar', async () => {

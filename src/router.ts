@@ -100,14 +100,8 @@ export function initRouter(options: InitRouterOptions = {}): Promise<void> {
     }
     const page = document.getElementById('page-content');
     if (page) {
-      page.replaceChildren();
+      if (/^\/(login|register|reset-password)(?:\/|$)/.test(path)) page.replaceChildren();
       page.setAttribute('aria-busy', 'true');
-      const loading = document.createElement('div');
-      loading.className = 'route-loading';
-      loading.setAttribute('role', 'status');
-      loading.setAttribute('aria-live', 'polite');
-      loading.textContent = '読み込み中…';
-      page.append(loading);
     }
 
     let handler: RouteHandler | null = null;

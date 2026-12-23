@@ -1,3 +1,4 @@
+import { bindCommentComposer } from '../commentComposer.ts';
 import { getState, setState } from '../state.ts';
 import { escapeHtml, formatTime, formatRelativeTime, getFirebaseErrorMessage, isIndexError, getFirestoreIndexUrl } from '../utils.ts';
 import { t } from '../i18n.ts';
@@ -23,7 +24,6 @@ import {
   toggleRepost, getRepostedPostIds, getUserComments, getUserPostCount,
   toggleCommentLike,
   getFollowers, getFollowing, areMutualFriends,
-  createFriendQrToken, verifyFriendQrPayload, createMutualFriendship,
   createStory, deleteStory, getHomeStoryGroups, getUserStoryGroup, markStoryViewed, reactToStory, voteStoryPoll, STORY_REACTIONS,
   recordPostView, recordPostProfileClick, getLikes, getUserLikedPosts, toggleBookmark, hasBookmarked, getUserBookmarks,
 } from '../db.ts';
@@ -41,7 +41,7 @@ import QRCode from 'qrcode';
 import jsQR from 'jsqr';
 import { authorPostQuery, buildExploreRouteHash, parseExploreRouteState, type ExploreRouteState } from '../exploreRouteState.ts';
 import type { Attachment, AuthUser, Comment, Post, TimestampLike, UserProfile } from '../types/domain.ts';
-import { notifyMentions, setupCommentDeleteButtons, setupCommentEditButtons, setupCommentLikeButtons, setupPostEventListeners } from './home.ts';
+import { appendSavedComment, showAppToast, setupCommentDeleteButtons, setupCommentEditButtons, setupCommentLikeButtons, setupPostEventListeners } from './home.ts';
 import { isSearchReady } from '../searchReadiness.ts';
 
 
@@ -111,6 +111,7 @@ function toRenderPost(post: DbPost | EnrichedPost): RenderPostInput {
     createdAt: toTimestampLike(post.createdAt),
     updatedAt: toTimestampLike(post.updatedAt),
     scheduledAt: toTimestampLike(post.scheduledAt),
+    publishedAt: post.publishedAt === null ? null : toTimestampLike(post.publishedAt),
     editedAt: toTimestampLike(post.editedAt),
   } as RenderPostInput;
 }
@@ -306,13 +307,8 @@ async function runExploreSearch(queryText: string, requestId: number, postLimit 
   if (!all || !newsBox || !usersBox || !postsBox) return;
   const appendPosts = Boolean(postCursor && exploreSearchPostState.query === queryText && exploreSearchPostState.authorId === authorId);
   if (!appendPosts) {
-    all.innerHTML = renderLoadingSpinner();
-    newsBox.innerHTML = renderLoadingSpinner();
-    usersBox.innerHTML = renderLoadingSpinner();
-    postsBox.innerHTML = renderLoadingSpinner();
     exploreSearchPostState = { query: queryText, authorId, posts: [], cursor: null, hasMore: false };
   } else {
-    postsBox.innerHTML = renderLoadingSpinner();
   }
   const currentUser = getState('user');
   const shouldFetchNews = tab === 'all' || tab === 'news';
@@ -406,10 +402,23 @@ export async function renderExplorePage() {
   container.innerHTML = `
     <div class="explore-page">
        <div class="page-header"><h2 class="page-title">${t('探す')}</h2></div>
+       ${getState('user') ? `<div class="friend-qr-actions">
+         <button type="button" class="btn btn-secondary" id="explore-qr-show">${t('自分のQRコード')}</button>
+         <button type="button" class="btn btn-secondary" id="explore-qr-scan">${t('QRコードを読み取る')}</button>
+       </div>` : ''}
        ${searchControls}
        ${explorePanels}
      </div>
    `;
+  const viewer = getState('user');
+  const openQR = async (scan: boolean) => {
+    if (!viewer) return;
+    const module = await import('./friends.ts');
+    if (scan) await module.openFriendQrScanner(viewer);
+    else await module.openFriendQrModal(viewer);
+  };
+  container.querySelector('#explore-qr-show')?.addEventListener('click', () => void openQR(false));
+  container.querySelector('#explore-qr-scan')?.addEventListener('click', () => void openQR(true));
   const input = document.getElementById('explore-search-input') as HTMLInputElement | null;
   const form = document.getElementById('explore-search-form') as HTMLFormElement | null;
   let isComposing = false;
@@ -756,15 +765,13 @@ export async function renderNotificationsPage() {
       { key: 'all', label: t('すべて'), types: null },
       { key: 'reply', label: t('返信'), types: ['comment', 'reply', 'thread_reply'] },
       { key: 'like', label: t('いいね'), types: ['like'] },
-      { key: 'mention', label: t('メンション'), types: ['mention'] },
-      { key: 'friend', label: t('友達'), types: ['friend_request', 'friend_accept', 'friend_post', 'friend_story'] },
-      { key: 'story', label: t('近況'), types: ['friend_story', 'story_reaction'] },
     ];
-    let activeFilter = sessionStorage.getItem('connect_notification_filter') || 'all';
+    const savedFilter = sessionStorage.getItem('connect_notification_filter');
+    let activeFilter = filters.some(filter => filter.key === savedFilter) ? savedFilter : 'all';
     const updateLoadMoreButton = () => {
       const btn = document.getElementById('notifications-load-more') as HTMLButtonElement | null;
       if (!btn) return;
-      btn.classList.toggle('hidden', !hasMoreNotifications);
+      btn.classList.toggle('hidden', !hasMoreNotifications || notifs.length === 0);
       btn.disabled = false;
       btn.textContent = t('さらに読み込む');
     };
@@ -831,7 +838,6 @@ export async function renderNotificationsPage() {
       const btn = event.currentTarget as HTMLButtonElement;
       if (!nextCursor || !hasMoreNotifications) return;
       btn.disabled = true;
-      btn.textContent = t('読み込み中...');
       const page = await getNotificationsPage(currentUser.uid, 30, nextCursor);
       if (window.location.hash !== routeHash) return;
       const seen = new Set(notifs.map(n => n.id));
@@ -854,20 +860,21 @@ export async function renderNotificationsPage() {
 // ============================================================
 export async function renderPostDetailPage(params: PageParams = {}): Promise<void> {
   const currentUser = getState('user');
+  const routeHash = window.location.hash;
 
   const postId = params?.id;
   if (!postId) { window.location.hash = '#/'; return; }
 
   const container = document.getElementById('page-content');
-  container.innerHTML = `<div class="post-detail-page" id="post-detail-container">${renderLoadingSpinner()}</div>`;
 
   try {
     // Firebase remains the source for normal Connect posts. Test/synthetic
     // records are never injected into the production UI; the Ask AI action
     // always targets the post the user is actually viewing.
     const post = await getPostById(postId);
+    if (window.location.hash !== routeHash) return;
     if (!post) {
-      window.location.hash = '#/notifications';
+      container.innerHTML = renderEmptyState(t('投稿が見つかりません'), '📝');
       return;
     }
     const enriched = await enrichPosts([post], currentUser?.uid || '');
@@ -901,6 +908,7 @@ export async function renderPostDetailPage(params: PageParams = {}): Promise<voi
     };
     const detailCommentsCount = () => Math.max(Number(detailPost.commentsCount || 0), loadedComments.length);
     const commentsHtml = await renderDetailCommentsHtml();
+    if (window.location.hash !== routeHash) return;
     let html = renderPostCard(toRenderPost(detailPost), detailPost.author, detailPost.liked, detailPost.reposted, { detail: true });
     html += `<div class="comments-section"><h3 id="detail-comments-heading">${t('コメント')} (${detailCommentsCount()})</h3><div id="detail-comments-list">${commentsHtml}</div><button type="button" class="btn btn-secondary btn-sm comments-load-more ${hasMoreComments ? '' : 'hidden'}" id="detail-comments-load-more">${t('さらにコメントを読み込む')}</button>`;
     html += currentUser ? `      <div class="add-comment">
@@ -908,9 +916,9 @@ export async function renderPostDetailPage(params: PageParams = {}): Promise<voi
           <span id="detail-replying-to-text"></span>
           <button type="button" id="detail-cancel-reply" aria-label="${t('返信をキャンセル')}">×</button>
         </div>
-        <textarea id="comment-textarea" placeholder="${t('コメントを入力...')}" rows="2"></textarea>
+        <textarea id="comment-textarea" maxlength="500" placeholder="${t('コメントを入力...')}" rows="2"></textarea>
         <div class="add-comment-tools">
-          <input type="file" id="detail-comment-file" accept="*/*" style="display:none">
+          <input type="file" id="detail-comment-file" accept="*/*" multiple style="display:none">
           <button class="btn-icon detail-comment-attach-btn" id="detail-comment-btn-file" type="button" title="${t('ファイルを添付')}" aria-label="${t('ファイルを添付')}"><span>＋</span><span>${t('添付')}</span></button>
           <div id="detail-comment-preview" class="comment-media-preview hidden"></div>
           <button class="btn btn-primary" id="submit-comment">${t('投稿')}</button>
@@ -927,8 +935,6 @@ export async function renderPostDetailPage(params: PageParams = {}): Promise<voi
       requestAnimationFrame(() => document.querySelector<HTMLElement>(`.comment[data-comment-id="${CSS.escape(notificationCommentId)}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
     }
 
-    let detailSelectedFile: File | null = null;
-    let detailPreviewUrl = '';
     let detailReplyToCommentId: string | null = null;
 
     const bindDetailReplyButtons = (scope: ParentNode): void => {
@@ -937,6 +943,7 @@ export async function renderPostDetailPage(params: PageParams = {}): Promise<voi
           const textarea = getElementById<HTMLTextAreaElement>('comment-textarea');
           const commentName = btn.closest('.comment')?.querySelector('.comment-name')?.textContent || '';
           detailReplyToCommentId = (btn as HTMLElement).dataset.commentId || null;
+          textarea?.dispatchEvent(new Event('connect-comment-parent'));
           if (textarea) {
             textarea.focus();
             textarea.placeholder = `@${commentName}${t('に返信...')}`;
@@ -976,142 +983,29 @@ export async function renderPostDetailPage(params: PageParams = {}): Promise<voi
       }
     };
 
-    document.getElementById('detail-comment-btn-file')?.addEventListener('click', () => document.getElementById('detail-comment-file')?.click());
-
-    document.getElementById('detail-comment-file')?.addEventListener('change', () => {
-      const inputEl = getElementById<HTMLInputElement>('detail-comment-file');
-      const file = inputEl?.files?.[0];
-      if (!file) return;
-      if (!validateUploadFile(file, inputEl)) return;
-      detailSelectedFile = file;
-      if (detailPreviewUrl) URL.revokeObjectURL(detailPreviewUrl);
-      detailPreviewUrl = URL.createObjectURL(file);
-      const preview = getElementById<HTMLElement>('detail-comment-preview');
-      if (!preview) return;
-      if (isVideoFile(file)) {
-        preview.innerHTML = `<div class="preview-item"><video src="${detailPreviewUrl}" controls preload="none" playsinline></video><button class="preview-remove-btn">✕</button></div>`;
-        preview.classList.remove('hidden');
-        return;
-      }
-      if (isAudioFile(file)) {
-        preview.innerHTML = `<div class="preview-item preview-file"><span class="preview-file-icon">♫</span><span class="preview-file-name">${escapeHtml(file.name)}</span><audio src="${detailPreviewUrl}" controls preload="none"></audio><button class="preview-remove-btn">✕</button></div>`;
-        preview.classList.remove('hidden');
-        return;
-      }
-      if (isImageFile(file)) {
-        preview.innerHTML = `<div class="preview-item"><img src="${escapeHtml(detailPreviewUrl)}" alt="" decoding="async"><button class="preview-remove-btn">✕</button></div>`;
-        preview.classList.remove('hidden');
-        return;
-      }
-      preview.innerHTML = `<div class="preview-item preview-file"><span class="preview-file-icon">＋</span><span class="preview-file-name">${escapeHtml(file.name)}</span><button class="preview-remove-btn">✕</button></div>`;
-      preview.classList.remove('hidden');
-    });
-
-    document.getElementById('detail-comment-preview')?.addEventListener('click', (e) => {
-      if (e.target instanceof Element && e.target.classList.contains('preview-remove-btn')) {
-        detailSelectedFile = null;
-        if (detailPreviewUrl) {
-          URL.revokeObjectURL(detailPreviewUrl);
-          detailPreviewUrl = '';
-        }
-        const detailFileInput = getElementById<HTMLInputElement>('detail-comment-file');
-        if (detailFileInput) detailFileInput.value = '';
-        const preview = getElementById<HTMLElement>('detail-comment-preview');
-        if (!preview) return;
-        preview.classList.add('hidden');
-        preview.innerHTML = '';
-      }
-    });
-
-    document.getElementById('submit-comment')?.addEventListener('click', async () => {
-      const textarea = getElementById<HTMLTextAreaElement>('comment-textarea');
-      const text = textarea?.value.trim() || '';
-      if (!text && !detailSelectedFile) return;
-      const btn = getElementById<HTMLButtonElement>('submit-comment');
-      if (!btn) return;
-      btn.disabled = true;
-      btn.textContent = t('送信中...');
-      try {
-        let imageURL = '';
-        let videoURL = '';
-        let audioURL = '';
-        let fileURL = '';
-        let fileName = '';
-        let attachments: Attachment[] = [];
-        if (detailSelectedFile) {
-          const ext = detailSelectedFile.name.split('.').pop() || 'file';
-          const path = `comments/${currentUser.uid}/${Date.now()}.${ext}`;
-          const attachment = await uploadAttachmentFile(detailSelectedFile, path, () => {});
-          const url = attachment.url;
-          attachments = [attachment];
-          if (attachment.kind === 'image') {
-            imageURL = url;
-          } else if (attachment.kind === 'video') {
-            videoURL = url;
-          } else if (attachment.kind === 'audio') {
-            audioURL = url;
-            fileURL = url;
-            fileName = attachment.name;
-          } else {
-            fileURL = url;
-            fileName = attachment.name;
-          }
-        }
-        const createdComment = await addComment({
-          postId,
-          userId: currentUser.uid,
-          text,
-          attachments,
-          imageURL,
-          videoURL,
-          audioURL,
-          fileURL,
-          fileName,
-          parentId: detailReplyToCommentId,
-        });
-        const replyTarget = detailReplyToCommentId
-          ? loadedComments.find(comment => comment.id === detailReplyToCommentId)
-          : null;
-        const targetUserId = (detailReplyToCommentId && replyTarget?.userId)
-          || detailPost.author?.uid
-          || detailPost.userId
-          || '';
-        if (targetUserId !== currentUser.uid) {
-          await createNotification({
-            userId: targetUserId,
-            type: detailReplyToCommentId ? 'reply' : 'comment',
-            fromUserId: currentUser.uid,
-            postId,
-            commentId: createdComment.id,
-            eventId: createdComment.id,
-            context: text.slice(0, 80),
-          });
-        }
-        await notifyMentions(text, currentUser.uid, postId, [targetUserId], createdComment.id);
-        textarea.value = '';
-        detailReplyToCommentId = null;
-        detailSelectedFile = null;
-        if (detailPreviewUrl) {
-          URL.revokeObjectURL(detailPreviewUrl);
-          detailPreviewUrl = '';
-        }
-        const detailFileInput = getElementById<HTMLInputElement>('detail-comment-file');
-        if (detailFileInput) detailFileInput.value = '';
-        document.getElementById('detail-comment-preview')?.classList.add('hidden');
-        const commentPreview = document.getElementById('detail-comment-preview');
-        if (commentPreview) commentPreview.innerHTML = '';
-        const existingCommentIds = new Set(loadedComments.map(comment => comment.id));
-        if (!existingCommentIds.has(createdComment.id)) loadedComments = [...loadedComments, createdComment];
-        await refreshDetailComments();
-      } catch (e) {
-        console.error('Comment submission error:', e);
-        alert(t('コメント投稿に失敗しました'));
-      } finally {
-        if (document.body.contains(btn)) {
-          btn.disabled = false;
-          btn.textContent = t('投稿');
-        }
-      }
+    if (currentUser) bindCommentComposer({
+      input: getElementById<HTMLTextAreaElement>('comment-textarea')!,
+      picker: getElementById<HTMLInputElement>('detail-comment-file')!,
+      attach: getElementById<HTMLButtonElement>('detail-comment-btn-file')!,
+      preview: getElementById<HTMLElement>('detail-comment-preview')!,
+      submit: getElementById<HTMLButtonElement>('submit-comment')!,
+      postId, authorId: currentUser.uid, postAuthorId: detailPost.userId || '',
+      getParent: () => detailReplyToCommentId ? { id: detailReplyToCommentId, userId: loadedComments.find(comment => comment.id === detailReplyToCommentId)?.userId } : undefined,
+      restoreParent: parent => {
+        detailReplyToCommentId = parent.id;
+        const label = document.getElementById('detail-replying-to-text');
+        if (label) label.textContent = t('返信');
+        document.getElementById('detail-replying-to')?.classList.remove('hidden');
+      },
+      onSaved: (comment) => {
+        loadedComments = [...loadedComments, comment];
+        document.getElementById('detail-cancel-reply')?.click();
+        const list = getElementById<HTMLElement>('detail-comments-list');
+        if (list) appendSavedComment(list, comment, () => renderPostDetailPage(params), bindDetailReplyButtons);
+        const heading = getElementById<HTMLElement>('detail-comments-heading');
+        if (heading) heading.textContent = `${t('コメント')} (${detailCommentsCount()})`;
+      },
+      onError: message => showAppToast(message, 'error'),
     });
 
     setupPostEventListeners(container);
@@ -1128,7 +1022,6 @@ export async function renderPostDetailPage(params: PageParams = {}): Promise<voi
       const button = getElementById<HTMLButtonElement>('detail-comments-load-more');
       if (!button || !hasMoreComments || !commentsCursor || button.disabled) return;
       button.disabled = true;
-      button.textContent = t('読み込み中...');
       try {
         const nextPage = await getCommentsPage(postId, 30, commentsCursor);
         const existingCommentIds = new Set(loadedComments.map(comment => comment.id));
@@ -1148,6 +1041,7 @@ export async function renderPostDetailPage(params: PageParams = {}): Promise<voi
 
     document.getElementById('detail-cancel-reply')?.addEventListener('click', () => {
       detailReplyToCommentId = null;
+      document.getElementById('comment-textarea')?.dispatchEvent(new Event('connect-comment-parent'));
       const textarea = getElementById<HTMLTextAreaElement>('comment-textarea');
       if (textarea) (textarea as HTMLTextAreaElement).placeholder = t('コメントを入力...');
       document.getElementById('detail-replying-to')?.classList.add('hidden');

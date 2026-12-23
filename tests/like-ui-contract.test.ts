@@ -12,11 +12,9 @@ describe('like interaction UI contract', () => {
     ]);
 
     expect(components).toContain('aria-pressed="${liked ? \'true\' : \'false\'}" aria-busy="false"');
-    expect(components).toContain('class="like-sync-indicator"');
-    expect(home).toContain("btn.classList.toggle('is-syncing', syncing)");
+    expect(components).not.toContain('class="like-sync-indicator"');
     expect(home).toContain("btn.setAttribute('aria-busy', syncing ? 'true' : 'false')");
     expect(styles).toContain('.post-action-btn[data-action="like"].liked');
-    expect(styles).toContain('.post-action-btn[data-action="like"]:disabled');
     expect(styles).toContain('opacity: 1;');
   });
 
@@ -43,7 +41,7 @@ describe('like interaction UI contract', () => {
     expect(reactShell).toContain('onLikeChange?.(post.id, confirmedLiked, confirmedCount)');
     expect(reactShell).toContain('const updatePostLike = useCallback<PostLikeChange>');
     expect(styles).toContain('.post-action-like.is-active');
-    expect(styles).toContain('.post-action-like.is-syncing .like-sync-indicator');
+    expect(styles).not.toContain('like-sync-spin');
     expect(styles).toContain('.post-action-like:disabled');
   });
 });

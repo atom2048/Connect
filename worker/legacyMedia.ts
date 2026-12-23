@@ -4,7 +4,7 @@ import type { Env } from './types';
 export function canonicalPostMediaKey(key: string, authorId?: string): string | null {
   const parts = key.split('/');
   const namespaced = parts[0] === 'posts';
-  if (!namespaced && ['migration', 'profiles', 'legacy'].includes(parts[0])) return null;
+  if (!namespaced && ['migration', 'profiles', 'legacy', 'comment-media', 'd1-comment-media'].includes(parts[0])) return null;
   const owner = parts[namespaced ? 1 : 0];
   const path = parts.slice(namespaced ? 2 : 1);
   if (!/^[A-Za-z0-9_-]{1,160}$/.test(owner || '') || (authorId && owner !== authorId)) return null;
@@ -14,10 +14,10 @@ export function canonicalPostMediaKey(key: string, authorId?: string): string | 
 
 export function postMediaObjectKeys(key: string): string[] {
   const canonical = canonicalPostMediaKey(key);
-  return canonical ? [canonical, canonical.slice('posts/'.length)] : [key];
+  return canonical && !/^posts\/(?:comment-media|d1-comment-media)\//.test(canonical) ? [canonical, canonical.slice('posts/'.length)] : [key];
 }
 
-function sourceKey(value: string, projectId: string, authorId: string): string | null {
+export function sourceKey(value: string, projectId: string, authorId: string): string | null {
   try {
     if (value.startsWith('/media/') && !value.startsWith('//')) {
       return canonicalPostMediaKey(decodeURIComponent(new URL(value, 'https://connect.invalid').pathname.slice(7)), authorId);

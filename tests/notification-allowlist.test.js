@@ -10,11 +10,16 @@ describe('notification allowlist parity', () => {
   it('keeps legacy values decodable but outside the active producer set', () => {
     expect([...LEGACY_NOTIFICATION_TYPES].sort()).toEqual([
       'dm',
+      'friend_accept',
+      'friend_request',
+      'friend_story',
+      'mention',
       'space_end',
       'space_speaker_approved',
       'space_speaker_removed',
       'space_speaker_request',
       'space_start',
+      'story_reaction',
       'story_reply',
     ]);
     expect(notificationTypeClass('dm')).toBe('legacy');

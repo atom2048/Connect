@@ -1,4 +1,6 @@
 import { buildExploreRouteHash } from '../exploreRouteState.ts';
+import { openEditPostModal } from './home.ts';
+import { chooseDraftAction } from '../modalInteractions.ts';
 import { getState, setState } from '../state.ts';
 import { attachmentDisplayURL } from '../attachments.ts';
 import { escapeHtml, formatTime, formatRelativeTime, getFirebaseErrorMessage, isIndexError, getFirestoreIndexUrl, normalizeProfileBio } from '../utils.ts';
@@ -13,7 +15,7 @@ import {
 } from '../auth.ts';
 import {
   getUserProfile, getDisplayUserProfile, getLatestProfileProjection, getPostViewerStates, enrichCommentRecords, updateUserProfile, uploadProfileImage, createUserProfile, prefetchPostMediaURL,
-  getFeedPosts, getUserPosts, getPostById, getPostsByIds, createPost, createQuotePost, updatePost, deletePost,
+  getFeedPosts, cancelScheduledPost, getScheduledPosts, getUserPosts, getPostById, getPostsByIds, createPost, createQuotePost, updatePost, deletePost,
   toggleLike, hasLiked, getComments, addComment,
   searchUsers, getAllUsers,
   getUserFriends, getUserFriendIds, getUserFriendCount, sendFriendRequest, acceptFriendRequest,
@@ -25,7 +27,6 @@ import {
   toggleRepost, getRepostedPostIds, getUserComments, getUserPostCount,
   toggleCommentLike,
   getFollowers, getFollowing, areMutualFriends,
-  createFriendQrToken, verifyFriendQrPayload, createMutualFriendship,
   createStory, deleteStory, getHomeStoryGroups, getUserStoryGroup, markStoryViewed, reactToStory, voteStoryPoll, STORY_REACTIONS,
   recordPostView, recordPostProfileClick, getLikes, getUserLikedPosts, toggleBookmark, hasBookmarked, getUserBookmarks,
 } from '../db.ts';
@@ -149,6 +150,7 @@ function toRenderPost(post: DbPost | ProfileEnrichedPost): RenderPostInput {
     createdAt: toTimestampLike(post.createdAt),
     updatedAt: toTimestampLike(post.updatedAt),
     scheduledAt: toTimestampLike(post.scheduledAt),
+    publishedAt: post.publishedAt === undefined ? undefined : toTimestampLike(post.publishedAt),
     editedAt: toTimestampLike(post.editedAt),
   } as RenderPostInput;
 }
@@ -650,6 +652,7 @@ export async function renderDraftsPage() {
           </div>
         </section>
       `}
+      <section class="settings-section draft-section" id="draft-scheduled-posts" hidden></section>
     </div>
   `;
   container.querySelectorAll<HTMLElement>('[data-action="resume-draft"]').forEach(btn => {
@@ -663,11 +666,49 @@ export async function renderDraftsPage() {
     btn.addEventListener('click', async () => {
       const row = btn.closest<HTMLElement>('[data-draft-id]');
       const id = row?.dataset.draftId;
-      if (!id || !confirm(t('この下書きを削除しますか？'))) return;
+      if (!id || await chooseDraftAction(true) !== 'discard') return;
       deletePostDraft(currentUser.uid, id);
       await renderDraftsPage();
     });
   });
+  const scheduledSection = container.querySelector<HTMLElement>('#draft-scheduled-posts');
+  try {
+    const posts = await getScheduledPosts(currentUser.uid);
+    if (!scheduledSection?.isConnected || !posts.length) return;
+    scheduledSection.hidden = false;
+    scheduledSection.innerHTML = `<h2>${t('予約投稿')}</h2><div class="draft-list">${posts.map(post => `
+      <article class="draft-row settings-row">
+        <div class="draft-card-main">
+          <strong>${escapeHtml(post.text || (post.quotedPostId ? t('引用リポスト') : t('予約投稿')))}</strong>
+          <span>${escapeHtml(formatTime(toTimestampLike(post.scheduledAt)))}</span>
+        </div>
+        <div class="draft-actions">
+          <button type="button" class="btn btn-secondary" data-schedule-edit="${escapeHtml(post.id)}">予約変更</button>
+          <button type="button" class="btn btn-secondary" data-schedule-delete="${escapeHtml(post.id)}">予約取消</button>
+        </div>
+      </article>`).join('')}</div>`;
+    scheduledSection.addEventListener('click', async event => {
+      const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('button') : null;
+      if (!button || button.disabled) return;
+      const postId = button.dataset.scheduleEdit || button.dataset.scheduleDelete;
+      if (!postId) return;
+      if (button.dataset.scheduleEdit) {
+        await openEditPostModal(postId);
+        return;
+      }
+      button.disabled = true;
+      try {
+        await cancelScheduledPost(postId, currentUser.uid);
+        await renderDraftsPage();
+      } catch (error) {
+        showAppToast(getFirebaseErrorMessage(error), 'error');
+        button.disabled = false;
+      }
+    });
+  } catch (error) {
+    if (scheduledSection?.isConnected) showAppToast(getFirebaseErrorMessage(error), 'error');
+  }
+
 }
 
 export async function renderSettingsPage() {
@@ -903,23 +944,10 @@ export async function renderUserMentionRedirectPage(params: ProfilePageParams = 
 async function loadProfilePosts(uid: string): Promise<void> {
   const content = document.getElementById('profile-content');
   if (!content) return;
-  content.innerHTML = renderLoadingSpinner();
   try {
     const viewerId = getState('user')?.uid || '';
     const { posts } = await getUserPosts(uid, viewerId, 'all');
-    const repostedIds = await getRepostedPostIds(uid).catch((e): string[] => {
-      console.warn('profile repost ids unavailable:', e);
-      return [];
-    });
-    const repostedSourcePosts = await getPostsByIds(repostedIds.slice(0, 80)).catch((): DbPost[] => []);
-    const repostedPosts = repostedSourcePosts
-      .map((p): DbPost & { isRepost: boolean; originalUserId: string } => ({ ...p, isRepost: true, originalUserId: p.userId || '' }));
-    const allPosts = [...posts, ...repostedPosts];
-    allPosts.sort((a, b) => {
-      const tA = timestampMillis(a.createdAt);
-      const tB = timestampMillis(b.createdAt);
-      return tB - tA;
-    });
+    const allPosts = posts.filter(post => post.userId === uid);
     const profile = await getDisplayUserProfile(uid).catch((): null => null);
     const pinnedPostId = typeof profile?.pinnedPostId === 'string' ? profile.pinnedPostId : '';
     const regularPosts = allPosts.filter(post => post.id !== pinnedPostId);
@@ -960,7 +988,6 @@ async function loadProfilePosts(uid: string): Promise<void> {
 async function loadProfileReplies(uid: string): Promise<void> {
   const content = document.getElementById('profile-content');
   if (!content) return;
-  content.innerHTML = renderLoadingSpinner();
   try {
     const commentsByPost = await getUserComments(uid);
     const postIds = Object.keys(commentsByPost);
@@ -1001,7 +1028,6 @@ async function loadProfileReplies(uid: string): Promise<void> {
 async function loadProfileLikes(uid: string): Promise<void> {
   const content = document.getElementById('profile-content');
   if (!content) return;
-  content.innerHTML = renderLoadingSpinner();
   try {
     const viewerId = getState('user')?.uid || '';
     const likedPosts = await getUserLikedPosts(uid, viewerId, 80);
@@ -1023,7 +1049,6 @@ async function loadProfileBookmarks(uid: string): Promise<void> {
   const content = document.getElementById('profile-content');
   const currentUser = getState('user');
   if (!content || !currentUser || currentUser.uid !== uid) return;
-  content.innerHTML = renderLoadingSpinner();
   try {
     const bookmarks = await getUserBookmarks(currentUser.uid, 80);
     const posts = await getPostsByIds(bookmarks.map(bookmark => bookmark.postId)).catch((): DbPost[] => []);
@@ -1044,7 +1069,6 @@ async function loadProfileBookmarks(uid: string): Promise<void> {
 async function loadProfileMedia(uid: string): Promise<void> {
   const content = document.getElementById('profile-content');
   if (!content) return;
-  content.innerHTML = renderLoadingSpinner();
   try {
     const viewerId = getState('user')?.uid || '';
     const { posts } = await getUserPosts(uid, viewerId, 'all');
@@ -1219,7 +1243,6 @@ function openProfileMediaViewer(items: ProfileMediaItem[], startIndex = 0): void
 async function loadProfileMediaLegacy(uid: string): Promise<void> {
   const content = document.getElementById('profile-content');
   if (!content) return;
-  content.innerHTML = renderLoadingSpinner();
   try {
     const viewerId = getState('user')?.uid || '';
     const { posts } = await getUserPosts(uid, viewerId, 'all');
@@ -1252,7 +1275,6 @@ async function loadProfileMediaLegacy(uid: string): Promise<void> {
 async function loadProfileFriends(uid: string): Promise<void> {
   const content = document.getElementById('profile-content');
   if (!content) return;
-  content.innerHTML = renderLoadingSpinner();
   try {
     const friends = await getUserFriends(uid);
 

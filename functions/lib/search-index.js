@@ -74,7 +74,7 @@ export function isSearchablePublicPost(post) {
   if (post.deletedAt || post.deleted === true || post.hidden === true || post.isHidden === true) return false;
   if (MODERATION_BLOCK_STATES.has(String(post.moderationStatus || '').toLowerCase())) return false;
   const scheduledAtMs = millis(post.scheduledAt);
-  if (scheduledAtMs > Date.now()) return false;
+  if (post.publishedAt === null || scheduledAtMs > Date.now()) return false;
   return true;
 }
 

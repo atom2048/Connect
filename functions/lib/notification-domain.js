@@ -20,6 +20,11 @@ export const NOTIFICATION_TYPES = new Set([
 export const LEGACY_NOTIFICATION_TYPES = new Set([
   'dm',
   'story_reply',
+  'mention',
+  'friend_request',
+  'friend_accept',
+  'friend_story',
+  'story_reaction',
   'space_start',
   'space_end',
   'space_speaker_request',
@@ -32,10 +37,7 @@ export const PUSH_ENABLED_TYPES = new Set([
   'like',
   'comment',
   'reply',
-  'mention',
   'repost',
-  'friend_request',
-  'friend_accept',
 ]);
 
 export const NOTIFICATION_SCHEMA_VERSION = 1;
@@ -46,10 +48,7 @@ export const PUSH_POLICY = Object.freeze({
   like: Object.freeze({ freshnessMs: 24 * 60 * 60 * 1000, ttlSeconds: 86400, urgency: 'normal' }),
   comment: Object.freeze({ freshnessMs: 24 * 60 * 60 * 1000, ttlSeconds: 86400, urgency: 'normal' }),
   reply: Object.freeze({ freshnessMs: 24 * 60 * 60 * 1000, ttlSeconds: 86400, urgency: 'normal' }),
-  mention: Object.freeze({ freshnessMs: 24 * 60 * 60 * 1000, ttlSeconds: 86400, urgency: 'normal' }),
   repost: Object.freeze({ freshnessMs: 24 * 60 * 60 * 1000, ttlSeconds: 86400, urgency: 'normal' }),
-  friend_request: Object.freeze({ freshnessMs: 24 * 60 * 60 * 1000, ttlSeconds: 86400, urgency: 'normal' }),
-  friend_accept: Object.freeze({ freshnessMs: 24 * 60 * 60 * 1000, ttlSeconds: 86400, urgency: 'normal' }),
 });
 
 export function notificationTypeClass(type) {
@@ -98,8 +97,8 @@ export function notificationId({ type, actorId, recipientId, eventId }) {
 
 export function notificationUrl(notification) {
   const type = String(notification?.type || '');
-  if (['like', 'comment', 'reply', 'mention', 'repost'].includes(type) && notification?.postId) {
-    const commentTarget = type === 'like' && notification?.commentId
+  if (['like', 'comment', 'reply', 'repost'].includes(type) && notification?.postId) {
+    const commentTarget = ['like', 'comment', 'reply'].includes(type) && notification?.commentId
       ? `?commentId=${encodeURIComponent(notification.commentId)}`
       : '';
     return `/#/post/${encodeURIComponent(notification.postId)}${commentTarget}`;
@@ -107,9 +106,7 @@ export function notificationUrl(notification) {
   // Retired notification types are retained only so persisted records can be
   // classified. They never receive a destination or a visible push.
   if (LEGACY_NOTIFICATION_TYPES.has(type)) return '';
-  if (['friend_request', 'friend_accept'].includes(type) && notification?.fromUserId) {
-    return `/#/profile/${encodeURIComponent(notification.fromUserId)}`;
-  }
+
   return '/#/notifications';
 }
 
@@ -123,12 +120,7 @@ export function notificationCopy(type, notification = {}) {
     case 'like': return { title: 'Connect', body: `${actor}さんがあなたの${notification.commentId ? 'コメント' : '投稿'}にいいねしました` };
     case 'comment': return { title: 'Connect', body: `${actor}さんがコメントしました` };
     case 'reply': return { title: 'Connect', body: `${actor}さんがコメントに返信しました` };
-    case 'mention': return { title: 'Connect', body: `${actor}さんがあなたをメンションしました` };
     case 'repost': return { title: 'Connect', body: `${actor}さんがあなたの投稿をリポストしました` };
-    case 'friend_request': return { title: 'Connect', body: `${actor}さんから友達申請が届きました` };
-    case 'friend_accept': return { title: 'Connect', body: `${actor}さんが友達申請を承認しました` };
-    case 'friend_story': return { title: 'Connect', body: `${actor}さんが新しい近況を投稿しました` };
-    case 'story_reaction': return { title: 'Connect', body: `${actor}さんがあなたのストーリーにリアクションしました` };
     case 'post_moderated': return { title: 'Connect', body: '投稿がコミュニティガイドラインにより削除されました' };
     case 'story_reply': return { title: 'Connect', body: `${actor}さんがストーリーに返信しました` };
     default: return { title: 'Connect', body: '新しい通知があります' };

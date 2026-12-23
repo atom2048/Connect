@@ -4,8 +4,7 @@ const LEGACY_NOTIFICATION_TYPES = new Set([
   'space_speaker_request', 'space_speaker_approved', 'space_speaker_removed',
 ]);
 const ACTIVE_NOTIFICATION_TYPES = new Set([
-  'like', 'comment', 'reply', 'mention', 'repost', 'friend_request',
-  'friend_accept', 'friend_story', 'story_reaction',
+  'like', 'comment', 'reply', 'repost',
 ]);
 
 self.addEventListener('install', event => {

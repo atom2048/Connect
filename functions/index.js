@@ -1,3 +1,4 @@
+import { publishScheduledPost, publishScheduledPosts, scheduledPostTaskTime } from './lib/scheduled-posts.js';
 import { FieldPath, FieldValue, Timestamp, getFirestore } from 'firebase-admin/firestore';
 import { getApps, initializeApp } from 'firebase-admin/app';
 import { CloudTasksClient } from '@google-cloud/tasks';
@@ -125,12 +126,13 @@ function taskUrl(functionName) {
   return `${FUNCTIONS_BASE_URL}/${functionName}`;
 }
 
-async function enqueueTask(queue, logicalId, generation, functionName, payload) {
+async function enqueueTask(queue, logicalId, generation, functionName, payload, scheduleAt) {
   const serviceAccountEmail = workerServiceAccount();
   if (!serviceAccountEmail) throw new Error('worker_identity_not_configured');
   const name = taskName(queue, logicalId, generation);
   const task = {
     name,
+    ...(scheduleAt === undefined ? {} : { scheduleTime: { seconds: Math.floor(scheduleAt / 1000), nanos: (scheduleAt % 1000) * 1_000_000 } }),
     httpRequest: {
       httpMethod: 'POST',
       url: taskUrl(functionName),
@@ -806,8 +808,40 @@ export const syncPostSearchProjection = onDocumentWritten({ document: 'posts/{po
   await syncPostSearchIndex(db, postId);
 });
 
+async function enqueueScheduledPost(postId, dueAt, now = nowMs()) {
+  const runAt = scheduledPostTaskTime(dueAt, now);
+  return enqueueTask(PUSH_QUEUE, `post:${postId}`, `${dueAt}:${runAt}`, 'processPushDeliveryTask',
+    { kind: 'publish-post', postId, dueAt }, runAt);
+}
+
+export const enqueueScheduledPostPublication = onDocumentWritten({
+  document: 'scheduledPosts/{postId}', retry: true, region: REGION,
+}, async event => {
+  const before = event.data?.before?.data();
+  const after = event.data?.after?.data();
+  const dueAt = after?.scheduledAt?.toMillis?.();
+  if (!after || after.publishedAt !== null || after.deletedAt || !Number.isSafeInteger(dueAt)
+    || before?.scheduledAt?.toMillis?.() === dueAt) return;
+  await enqueueScheduledPost(event.params.postId, dueAt);
+});
+
+async function processScheduledPostTask(body) {
+  if (typeof body.postId !== 'string' || !/^[A-Za-z0-9_-]{1,160}$/.test(body.postId)
+    || !Number.isSafeInteger(body.dueAt)) throw new PermanentTaskError('invalid_scheduled_post_task');
+  const ref = db.collection('scheduledPosts').doc(body.postId);
+  const result = await publishScheduledPost(db, Timestamp, { id: body.postId, ref }, { expectedDueAt: body.dueAt });
+  if (result.status === 'pending') {
+    // A long reservation wakes periodically until it fits within the queue's scheduling window.
+    // A clock skew at the final scheduled instant is retried by Cloud Tasks.
+    if (result.dueAt - nowMs() <= 1000) throw new Error('scheduled_post_not_due');
+    await enqueueScheduledPost(body.postId, result.dueAt);
+  }
+  return result;
+}
+
 export const processPushDeliveryTask = onRequest({ region: REGION, timeoutSeconds: 45, memory: '256MiB', concurrency: 10, maxInstances: 8, invoker: 'private', secrets: [VAPID_PUBLIC_KEY_SECRET, VAPID_PRIVATE_KEY_SECRET, VAPID_SUBJECT_SECRET] }, async (req, res) => {
   const result = await handleTask(req, async body => {
+    if (body.kind === 'publish-post') return processScheduledPostTask(body);
     if (body.kind === 'expand' && typeof body.notificationId === 'string') return processExpansion(body.notificationId);
     if (body.kind === 'send' && typeof body.logicalDeliveryId === 'string') {
       const taskGeneration = Number.isFinite(Number(body.taskGeneration)) ? Number(body.taskGeneration) : null;
@@ -859,6 +893,7 @@ async function repairDelivery(snapshot) {
 }
 
 export const reconcileNotificationPipeline = onSchedule({ schedule: 'every 10 minutes', region: REGION, timeZone: 'UTC', retryConfig: { maxRetryAttempts: 3 } }, async () => {
+  await publishScheduledPosts(db, Timestamp).catch(error => console.error('scheduled_post_publish_failed', error.code || error.name));
   const now = Timestamp.fromMillis(nowMs());
   const staleAt = Timestamp.fromMillis(nowMs() - TASK_GRACE_MS);
   const leaseCutoff = Timestamp.fromMillis(nowMs() - DELIVERY_CLOCK_MARGIN_MS);

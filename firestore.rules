@@ -11,7 +11,7 @@ service cloud.firestore {
     // Moderation privileges come only from a Firebase custom claim signed into
     // the ID token. Client-side visibility is only a navigation convenience.
     function isAdmin() {
-      return isAuth() && request.auth.token.role == 'admin';
+      return isAuth() && request.auth.token.get('role', '') == 'admin';
     }
 
     // Helper: check if the authenticated user is the document owner
@@ -29,8 +29,7 @@ service cloud.firestore {
     // only for compatibility, but cannot be mutated as active notifications.
     function isActiveNotificationType(type) {
       return type is string && type in [
-        'like', 'comment', 'reply', 'mention', 'repost',
-        'friend_request', 'friend_accept', 'friend_story', 'story_reaction', 'post_moderated'
+        'like', 'comment', 'reply', 'repost', 'post_moderated'
       ];
     }
 
@@ -140,16 +139,35 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    match /scheduledPosts/{postId} {
+      allow get: if isAuth() && (resource == null || isFieldOwner('userId'));
+      allow list: if isFieldOwner('userId');
+      allow create: if isOwner(request.resource.data.userId) && hasSafePostText()
+        && request.resource.data.publishedAt == null
+        && noQuoteSnapshot(request.resource.data)
+        && request.resource.data.scheduledAt is timestamp && request.resource.data.scheduledAt > request.time;
+      allow update: if isFieldOwner('userId') && hasSafePostText()
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['userId', 'createdAt', 'publishedAt', 'quoteUnavailableAtPublication', 'quotedPost', 'quotedPostSnapshot'])
+        && request.resource.data.scheduledAt is timestamp && request.resource.data.scheduledAt > request.time;
+      allow delete: if isFieldOwner('userId');
+    }
+
     // Posts collection
     match /posts/{postId} {
-      allow read: if true;
-      allow create: if (isAuth() && hasSafePostText()) || isAdmin();
+      allow get: if resource == null || (canViewPostData(resource.data)
+        && (isFieldOwner('userId') || noQuoteSnapshot(resource.data)));
+      // The authenticated content API filters cross-author lists before serializing them.
+      allow list: if isFieldOwner('userId');
+      allow create: if (isOwner(request.resource.data.userId) && hasSafePostText() && noQuoteSnapshot(request.resource.data)
+        && (!('publishedAt' in request.resource.data)
+          || request.resource.data.publishedAt == request.time)) || isAdmin();
       allow update: if isAdminPostModerationUpdate() || (
         isFieldOwner('userId')
         && !('deletedAt' in resource.data)
         && preservesPostModerationFields()
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['userId', 'createdAt', 'publishedAt', 'quoteUnavailableAtPublication', 'quotedPost', 'quotedPostSnapshot'])
         && (hasSafePostText() || preservesLegacyLongPostText())
-      ) || isPostMetricUpdate() || isPostPollVoteUpdate();
+      ) || (canViewPostData(resource.data) && (isPostMetricUpdate() || isPostPollVoteUpdate()));
       allow delete: if isFieldOwner('userId') && !('deletedAt' in resource.data);
     }
 
@@ -169,11 +187,61 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    function acceptedFriendship(left, right) {
+      let friendship = get(/databases/$(database)/documents/friendships/$(left + '_' + right)).data;
+      return friendship.status == 'accepted'
+        && ((friendship.userId == left && friendship.friendId == right)
+          || (friendship.userId == right && friendship.friendId == left));
+    }
+
+    function noQuoteSnapshot(post) {
+      return post.get('quotedPost', null) == null && post.get('quotedPostSnapshot', null) == null;
+    }
+
+    function canViewPostData(post) {
+      return post != null && post.get('deletedAt', null) == null
+        && post.get('moderationStatus', '') != 'removed'
+        && (isOwner(post.userId) || (
+          (!('publishedAt' in post) || post.publishedAt != null)
+          && (post.get('scheduledAt', null) == null || post.scheduledAt <= request.time)
+          && (post.get('visibility', 'public') == 'public' || (
+            isAuth() && post.get('visibility', 'public') == 'friends' && (
+              (exists(/databases/$(database)/documents/friendships/$(request.auth.uid + '_' + post.userId))
+                && acceptedFriendship(request.auth.uid, post.userId))
+              || (exists(/databases/$(database)/documents/friendships/$(post.userId + '_' + request.auth.uid))
+                && acceptedFriendship(post.userId, request.auth.uid)))))));
+    }
+
+    function mayReadCommentsOn(postId) {
+      return canViewPostData(get(/databases/$(database)/documents/posts/$(postId)).data);
+    }
+
+    function mayCommentOn(postId) {
+      let post = get(/databases/$(database)/documents/posts/$(postId)).data;
+      return canViewPostData(post) && (!('publishedAt' in post) || post.publishedAt != null)
+        && (post.get('scheduledAt', null) == null || post.scheduledAt <= request.time);
+    }
+
+    function validNewComment() {
+      let comment = request.resource.data;
+      let parent = comment.get('parentId', null);
+      return isOwner(comment.userId)
+        && comment.postId is string
+        && comment.text is string && comment.text.size() <= 500
+        && comment.get('attachments', []) is list && comment.get('attachments', []).size() <= 10
+        && (comment.text.size() > 0 || comment.get('attachments', []).size() > 0
+          || comment.get('imageURL', '') != '' || comment.get('fileURL', '') != '' || comment.get('videoURL', '') != '')
+        && mayCommentOn(comment.postId)
+        && (parent == null || (parent is string
+          && get(/databases/$(database)/documents/comments/$(parent)).data.postId == comment.postId));
+    }
+
     // Comments collection
     match /comments/{commentId} {
-      allow read: if true;
-      allow create: if isAuth();
-      allow update: if isCommentContentUpdate() || isCommentLikeMetricUpdate();
+      allow get: if (resource == null && isAuth()) || mayReadCommentsOn(resource.data.postId);
+      allow list: if mayReadCommentsOn(resource.data.postId) || isFieldOwner('userId');
+      allow create: if validNewComment();
+      allow update: if mayReadCommentsOn(resource.data.postId) && (isCommentContentUpdate() || isCommentLikeMetricUpdate());
       allow delete: if isFieldOwner('userId');
     }
 
@@ -210,11 +278,19 @@ service cloud.firestore {
     // 作成・更新・削除は参加者のみ
     match /friendships/{friendshipId} {
       allow read: if isAuth();
-      allow create: if isAuth() && request.resource.data.requester == request.auth.uid;
-      allow update: if isAuth() && (
-        resource.data.requester == request.auth.uid
-        || resource.data.friendId == request.auth.uid
-      );
+      allow create: if isAuth()
+        && request.resource.data.requester == request.auth.uid
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.friendId is string && request.resource.data.friendId != request.auth.uid
+        && request.resource.data.status == 'pending'
+        && (friendshipId == request.auth.uid + '_' + request.resource.data.friendId
+          || friendshipId == request.resource.data.friendId + '_' + request.auth.uid);
+      allow update: if isAuth()
+        && resource.data.status == 'pending'
+        && resource.data.friendId == request.auth.uid
+        && resource.data.requester != request.auth.uid
+        && request.resource.data.status == 'accepted'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'acceptEventId']);
       allow delete: if isAuth() && (
         resource.data.requester == request.auth.uid
         || resource.data.friendId == request.auth.uid

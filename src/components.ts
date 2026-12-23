@@ -120,9 +120,9 @@ export function createAvatarHTML(profile: Partial<UserProfile> | null | undefine
   return `<div class="${fallbackClassName}" style="width:${size}px;height:${size}px;border-radius:50%;background:${color};display:flex;align-items:center;justify-content:center;color:white;font-weight:600;font-size:${Math.floor(size * 0.42)}px;flex-shrink:0;" aria-hidden="true">${initials}</div>`;
 }
 
-function renderComposerAvatarPlaceholder(size = 40, loading = false): string {
-  const classes = `avatar-fallback avatar-image-placeholder${loading ? ' skeleton-avatar' : ''}`;
-  return `<div class="${classes}" style="width:${size}px;height:${size}px;border-radius:50%;${loading ? '' : 'background:var(--input-border);'}display:flex;flex-shrink:0;" aria-hidden="true"></div>`;
+function renderComposerAvatarPlaceholder(size = 40): string {
+  const classes = `avatar-fallback avatar-image-placeholder`;
+  return `<div class="${classes}" style="width:${size}px;height:${size}px;border-radius:50%;background:var(--input-border);display:flex;flex-shrink:0;" aria-hidden="true"></div>`;
 }
 
 export function updateCurrentUserComposerAvatars(profile: Partial<UserProfile> | null): void {
@@ -135,7 +135,7 @@ export function updateCurrentUserComposerAvatars(profile: Partial<UserProfile> |
       anchor.innerHTML = createAvatarHTML(profile, size);
     } else {
       anchor.removeAttribute('href');
-      anchor.innerHTML = renderComposerAvatarPlaceholder(size, true);
+      anchor.innerHTML = renderComposerAvatarPlaceholder(size);
     }
   });
 }
@@ -248,19 +248,26 @@ export function renderPoll(poll: PollView | null | undefined, postId: string | u
 
 function renderQuotedPost(post: RenderPost): string {
   const quote = post.quotedPost;
-  if (!quote || !post.quotedPostId) return '';
+  if (!post.quotedPostId) return '';
+  if (!quote) return `<div class="quoted-post">${t('引用元を表示できません')}</div>`;
   const name = escapeHtml(quote.authorDisplayName || t('不明なユーザー'));
   const username = escapeHtml(quote.authorUsername || 'unknown');
   const text = truncateText(quote.text || '', 140);
-  const image = (quote.imageURLs || [])[0];
+  const imageAttachment = quote.attachments?.find(attachment => attachment.kind === 'image');
+  const image = imageAttachment ? attachmentDisplayURL(imageAttachment) : (quote.imageURLs || [])[0];
   const missing = !quote.text && !image && !quote.videoURL;
-  let html = '<a href="#/post/' + escapeHtml(post.quotedPostId) + '" class="quoted-post-card" data-navigate data-no-open>';
+  let html = '<a href="#/post/' + encodeURIComponent(post.quotedPostId) + (post.quotedCommentId ? '?commentId=' + encodeURIComponent(post.quotedCommentId) : '') + '" class="quoted-post-card" data-navigate data-no-open>';
   html += '<div class="quoted-post-meta"><strong>' + name + '</strong><span>@' + username + '</span></div>';
   if (missing) {
     html += '<div class="quoted-post-missing">' + t('引用元の投稿を表示できません') + '</div>';
   } else {
     if (text) html += '<div class="quoted-post-text">' + linkifyHashtags(text) + '</div>';
-    if (image) html += '<div class="quoted-post-thumb"><img src="' + escapeHtml(image) + '" alt="" loading="lazy" decoding="async" onerror="this.parentElement.remove()"></div>';
+    if (image) {
+      const attrs = imageAttachment?.storagePath?.startsWith('comment-media/')
+        ? `data-comment-media="${escapeHtml(image)}"`
+        : `src="${escapeHtml(image)}" loading="lazy"`;
+      html += `<div class="quoted-post-thumb"><img ${attrs} alt="${t('引用元の画像')}" decoding="async"></div>`;
+    }
     if (quote.videoURL) html += '<div class="quoted-post-video">▶ ' + t('動画') + '</div>';
   }
   html += '</a>';
@@ -273,13 +280,14 @@ export function renderPostCard(post: RenderPost, author: Partial<UserProfile> | 
   const isDetail = options.detail === true || options.fullText === true;
   const displayName = escapeHtml(author?.displayName || t('不明なユーザー'));
   const username = escapeHtml(author?.username || 'unknown');
-  const timeStr = post.createdAt ? formatRelativeTime(post.createdAt) : '';
-  const fullDateStr = post.createdAt ? formatTime(post.createdAt) : '';
+  const publishTime = post.publishedAt || post.scheduledAt || post.createdAt;
+  const timeStr = publishTime ? formatRelativeTime(publishTime) : '';
+  const fullDateStr = publishTime ? formatTime(publishTime) : '';
   const visibility = post.visibility || 'public';
   const visibilityLabel = visibility === 'friends' ? t('友達のみ') : (visibility === 'private' ? t('自分のみ') : t('全体公開'));
   const showVisibilityBadge = isDetail || visibility !== 'public';
   const scheduledMs = timestampToMillis(post.scheduledAt);
-  const isScheduled = scheduledMs && scheduledMs > Date.now();
+  const isScheduled = post.publishedAt === null || (scheduledMs && scheduledMs > Date.now());
   const threadIndex = Number.isFinite(Number(post.threadIndex)) ? Number(post.threadIndex) : null;
   const threadCount = Number.isFinite(Number(post.threadCount)) ? Number(post.threadCount) : null;
   const isThreadPost = !!post.threadId && threadCount && threadCount > 1;
@@ -344,7 +352,6 @@ export function renderPostCard(post: RenderPost, author: Partial<UserProfile> | 
       <div class="post-actions has-ask-ai has-share-menu">
         <button type="button" class="post-action-btn ${liked ? 'liked' : ''}" data-action="like" data-post-id="${post.id || ''}" aria-label="${liked ? t('いいね済み') : t('いいね')}" aria-pressed="${liked ? 'true' : 'false'}" aria-busy="false">
           <span class="action-icon" aria-hidden="true">${liked ? '❤️' : '🤍'}</span>
-          <span class="like-sync-indicator" aria-hidden="true"></span>
           <span class="action-label">${liked ? t('いいね済み') : t('いいね')}</span>
         </button>
         <button class="post-action-btn" data-action="comment" data-post-id="${post.id || ''}" aria-label="${t('コメント')}">
@@ -444,6 +451,9 @@ export function renderComment(comment: RenderComment, author: Partial<UserProfil
     const previewUrl = escapeHtml(attachment.thumbnailUrl || attachment.previewUrl || attachment.url);
     const playableUrl = escapeHtml(attachment.previewUrl || attachment.url);
     const name = escapeHtml(attachment.name || 'ファイル');
+    if (attachment.kind === 'image' && attachment.storagePath?.startsWith('comment-media/')) {
+      return `<div class="comment-image"><img data-comment-media="${url}" alt="${name}" decoding="async"></div>`;
+    }
     if (attachment.kind === 'image') return `<div class="comment-image"><img src="${previewUrl}" alt="${name}" loading="lazy" decoding="async" onerror="this.parentElement.style.display='none'"></div>`;
     if (attachment.kind === 'video') return `<div class="comment-video comment-video-lazy"><button type="button" class="media-play-overlay" data-action="load-video" data-video-src="${playableUrl}" aria-label="${t('動画を再生')}">▶</button><video data-src="${playableUrl}" controls preload="none" playsinline></video></div>`;
     if (attachment.kind === 'audio') return `<div class="comment-audio"><audio src="${url}" controls preload="none"></audio></div>`;
@@ -471,6 +481,7 @@ export function renderComment(comment: RenderComment, author: Partial<UserProfil
             ${likeCount > 0 ? `<span class="comment-like-count">${likeCount}</span>` : ''}
           </button>
           <button class="comment-reply-btn" data-action="reply-comment" data-comment-id="${comment.id || ''}" data-post-id="${comment.postId}">${t('返信')}</button>
+          <button type="button" class="comment-reply-btn" data-action="repost-comment" data-comment-id="${escapeHtml(comment.id || '')}" data-post-id="${escapeHtml(comment.postId || '')}">${t('リポスト')}</button>
           ${canManage ? `<button type="button" class="comment-edit-btn" data-action="edit-comment" data-comment-id="${comment.id || ''}" data-post-id="${comment.postId}">${t('編集')}</button>` : ''}
           ${canManage ? `<button type="button" class="comment-delete-btn" data-action="delete-comment" data-comment-id="${comment.id || ''}" data-post-id="${comment.postId}">${t('削除')}</button>` : ''}
         </div>
@@ -503,18 +514,13 @@ export function renderNotification(notif: RenderNotification): string {
     case 'comment':
     case 'reply':
       text = `${fromName} ${t('さんがあなたの投稿に返信しました')}`;
-      if (notif.postId) href = `#/post/${notif.postId}`;
+      if (notif.postId) href = `#/post/${encodeURIComponent(notif.postId)}${notif.commentId ? '?commentId=' + encodeURIComponent(notif.commentId) : ''}`;
       icon = '💬';
       break;
     case 'thread_reply':
       text = t('あなたが参加したスレッドに新しい返信があります');
       if (notif.postId) href = `#/post/${notif.postId}`;
       icon = '🧵';
-      break;
-    case 'mention':
-      text = `${fromName} ${t('さんがあなたをメンションしました')}`;
-      if (notif.postId) href = `#/post/${notif.postId}`;
-      icon = '@';
       break;
     case 'repost':
       text = `${fromName} ${t('さんがあなたの投稿をリポストしました')}`;
@@ -525,27 +531,11 @@ export function renderNotification(notif: RenderNotification): string {
       // DM notifications are retained only for historical decoding and must
       // never create a visible notification or navigation path.
       return '';
-    case 'friend_post':
-      text = `${fromName} ${t('さんが新しい投稿をしました')}`;
-      if (notif.postId) href = `#/post/${notif.postId}`;
-      icon = '📝';
-      break;
-    case 'friend_story':
-      text = `${fromName} ${t('さんが新しい近況を投稿しました')}`;
-      icon = '◯';
-      break;
-    case 'story_reaction':
-      text = `${fromName} ${t('さんがあなたのストーリーにリアクションしました')}`;
-      subtext = notif.context ? escapeHtml(notif.context) : '';
-      icon = '◯';
-      break;
     case 'story_reply':
       text = t('この通知は利用できません');
       href = '#/notifications';
       icon = 'ℹ️';
       break;
-    case 'friend_request': text = `${fromName} ${t('さんから友達リクエストが届きました')}`; icon = '👥'; break;
-    case 'friend_accept': text = `${fromName} ${t('さんが友達リクエストを承認しました')}`; icon = '👥'; break;
     default: text = fromName ? `${fromName} ${t('さんからの通知')}` : t('通知');
   }
   return `
@@ -593,25 +583,8 @@ export function renderUserListItem(user: Partial<UserProfile> & { uid: string; u
   `;
 }
 
-export function renderLoadingSpinner() {
-  return `
-    <div class="skeleton-list" aria-label="読み込み中">
-      <div class="skeleton-card">
-        <div class="skeleton-avatar"></div>
-        <div class="skeleton-lines">
-          <div class="skeleton-line skeleton-line-short"></div>
-          <div class="skeleton-line"></div>
-        </div>
-      </div>
-      <div class="skeleton-card">
-        <div class="skeleton-avatar"></div>
-        <div class="skeleton-lines">
-          <div class="skeleton-line skeleton-line-short"></div>
-          <div class="skeleton-line"></div>
-        </div>
-      </div>
-    </div>
-  `;
+export function renderLoadingSpinner(): string {
+  return '';
 }
 
 export function renderEmptyState(message: string, emoji = '📭'): string {
@@ -620,7 +593,7 @@ export function renderEmptyState(message: string, emoji = '📭'): string {
 
 export function renderCreatePostForm(user: Partial<UserProfile> | null | undefined, options: { avatarLoading?: boolean } = {}): string {
   const uid = user?.uid || '';
-  const avatarContent = options.avatarLoading ? renderComposerAvatarPlaceholder(40, true) : createAvatarHTML(user, 40);
+  const avatarContent = options.avatarLoading ? renderComposerAvatarPlaceholder(40) : createAvatarHTML(user, 40);
   const avatarHtml = `<a href="#/profile/${escapeHtml(uid)}" data-navigate data-current-user-avatar data-avatar-user-id="${escapeHtml(uid)}" data-avatar-size="40">${avatarContent}</a>`;
   return `
     <div class="create-post-card composer-source-card" aria-hidden="true">

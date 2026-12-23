@@ -107,6 +107,8 @@ export interface Post {
   createdAt?: TimestampLike;
   updatedAt?: TimestampLike;
   scheduledAt?: TimestampLike;
+  publishedAt?: TimestampLike | null;
+  quotedCommentId?: string;
 }
 
 export interface Comment {

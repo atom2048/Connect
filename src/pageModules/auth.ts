@@ -22,7 +22,6 @@ import {
   toggleRepost, getUserComments, getUserPostCount,
   toggleCommentLike,
   getFollowers, getFollowing, areMutualFriends,
-  createFriendQrToken, verifyFriendQrPayload, createMutualFriendship,
   createStory, deleteStory, getHomeStoryGroups, getUserStoryGroup, markStoryViewed, reactToStory, voteStoryPoll, STORY_REACTIONS,
   recordPostView, recordPostProfileClick, getLikes, getUserLikedPosts, toggleBookmark, getUserBookmarks, getPostViewerStates, enrichCommentRecords,
 } from '../db.ts';
@@ -372,7 +371,6 @@ export async function renderForgotPasswordPage() {
     errorEl.textContent = '';
     successEl.textContent = '';
     submitBtn.disabled = true;
-    submitBtn.textContent = t('送信中...');
     const { error, fallback } = await sendResetPasswordEmail(email);
     submitBtn.disabled = false;
     submitBtn.textContent = t('再設定URLを送信');

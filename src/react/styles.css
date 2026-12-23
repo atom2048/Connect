@@ -523,7 +523,7 @@ h1, h2, p { overflow-wrap: anywhere; }
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
 }
-.post-media img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.post-media img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .post-actions {
   display: flex;
   gap: 4px;
@@ -1021,29 +1021,8 @@ textarea:focus, .auth-panel input:focus, .form-control:focus {
   font-weight: 900;
   line-height: 1;
 }
-.post-action-like.is-syncing,
-.post-action-like:disabled {
-  cursor: progress;
-  opacity: 1;
-}
-.like-sync-indicator {
-  position: absolute;
-  top: 3px;
-  right: 3px;
-  z-index: 2;
-  display: none;
-  width: 9px;
-  height: 9px;
-  border: 1.5px solid currentColor;
-  border-right-color: transparent;
-  border-radius: 50%;
-  pointer-events: none;
-}
-.post-action-like.is-syncing .like-sync-indicator {
-  display: block;
-  animation: like-sync-spin 700ms linear infinite;
-}
-@keyframes like-sync-spin { to { transform: rotate(360deg); } }
+.post-action-like:disabled { opacity: 1; }
+
 
 @media (prefers-color-scheme: dark) {
   .post-action-like {
@@ -1094,3 +1073,11 @@ textarea:focus, .auth-panel input:focus, .form-control:focus {
   .topbar { box-shadow: 0 1px 0 rgba(255, 255, 255, 0.03); }
   .post-actions { border-color: color-mix(in srgb, var(--line) 78%, transparent); }
 }
+
+.d1-comment { padding-block: 12px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.d1-comment-reply { margin-inline-start: 14px; }
+.d1-comment p { white-space: pre-wrap; }
+.d1-comment-media { display: flex; flex-wrap: wrap; gap: 8px; }
+.d1-comment-media img { display: block; max-width: min(100%, 280px); max-height: 260px; object-fit: contain; }
+.d1-comment-media > div { max-width: 100%; }
+.comment-footer > label, .comment-footer input[type="file"] { max-width: 100%; min-width: 0; }

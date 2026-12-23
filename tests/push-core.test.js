@@ -13,7 +13,7 @@ describe('Web Push domain', () => {
     expect(notificationUrl({ type: 'reply', postId: 'post-2' })).toBe('/#/post/post-2');
     expect(notificationUrl({ type: 'like', postId: 'post-2', commentId: 'comment-2' })).toBe('/#/post/post-2?commentId=comment-2');
     expect(notificationUrl({ type: 'dm', conversationId: 'dm/1' })).toBe('');
-    expect(notificationUrl({ type: 'friend_request', fromUserId: 'user/1' })).toBe('/#/profile/user%2F1');
+    expect(notificationUrl({ type: 'friend_request', fromUserId: 'user/1' })).toBe('');
 
     const payload = buildPushPayload('notification-1', {
       type: 'comment',

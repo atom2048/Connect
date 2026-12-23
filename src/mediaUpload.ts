@@ -3,7 +3,7 @@ import { resolveAttachmentMimeType } from './attachments.ts';
 export type UploadableMediaFile = Blob & { type?: string; name?: string };
 export type MediaProgressHandler = (percent: number, progress: { bytesTransferred: number; totalBytes: number }) => void;
 
-const R2_MULTIPART_THRESHOLD = 8 * 1024 * 1024;
+const R2_MULTIPART_THRESHOLD = 16 * 1024 * 1024;
 const R2_MULTIPART_CHUNK_BYTES = 8 * 1024 * 1024;
 const R2_MULTIPART_PARALLEL_PARTS = 3;
 
@@ -84,7 +84,7 @@ export async function uploadPostMediaFile(
   onProgress: MediaProgressHandler | null = null,
 ): Promise<string> {
   if (/^(?:dm|messages|chat)\//i.test(path)) throw new Error('DM attachments are no longer supported');
-  if (!/^posts\/[A-Za-z0-9_-]{1,160}\//.test(path)) throw new Error('invalid_media_key');
+  if (!/^(?:posts|comment-media)\/[A-Za-z0-9_-]{1,160}\//.test(path)) throw new Error('invalid_media_key');
   const endpoint = mediaEndpoint(path);
   const contentType = resolveAttachmentMimeType(file);
   const reportProgress = (loaded: number, total: number): void => {

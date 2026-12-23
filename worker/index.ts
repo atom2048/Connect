@@ -13,6 +13,7 @@ import {
   now,
   authorFromRow,
   postFromRow,
+  parseJson,
   profileFromRow,
   productionFixturePredicate,
   isProductionFixturePost,
@@ -29,8 +30,10 @@ import { controlFetch } from './ai/control-plane';
 import { AiPredeployError, runAiPredeploy } from './ai/predeploy';
 import { createMediaAccessTicket, verifyMediaAccessTicket } from './mediaAccess';
 import { parseMediaByteRange, resolveMediaByteRange } from './mediaRange';
-import { canonicalPostMediaKey, postMediaObjectKeys, resolveLegacyMediaObjects } from './legacyMedia';
-import { createCommentRecord, createPostRecord, markImportedPostDeleted, recordPollVote, replaceImportedMedia, updateImportedPostVisibility, upsertImportedComment, upsertImportedPost } from './repositories/content';
+import { canonicalPostMediaKey, postMediaObjectKeys, resolveLegacyMediaObjects, sourceKey } from './legacyMedia';
+import { COMMENT_IMAGE_MAX_BYTES, COMMENT_IMAGES_MAX, canReadD1CommentMedia, commentAuthorPredicate, getD1CommentPost, isCommentImageType, parseD1CommentMediaKey, readCommentImages, sweepD1CommentMedia } from './commentMedia';
+import { createCommentRecord, getVisibleCommentRecord, type StoredComment, createPostRecord, markImportedPostDeleted, recordPollVote, replaceImportedMedia, updateImportedPostVisibility, upsertImportedComment, upsertImportedPost } from './repositories/content';
+import { commitFirebaseComment, firebaseCommentEndpoint } from './firebaseComments';
 import { handleModerationRequest } from './moderation';
 import { resolveAvatarURL } from '../src/avatar.ts';
 export { AIRequestCoordinator } from './ai/coordinator';
@@ -39,7 +42,7 @@ export { OpenRouterAccountControlPlane } from './ai/control-plane';
 const POST_SELECT = `
   p.id, p.author_id, p.body, p.visibility, p.media_json, p.hashtags_json,
   p.mentions_json, p.quoted_post_id, p.poll_json, p.counts_json,
-  p.created_at, p.updated_at, p.deleted_at,
+  p.created_at, p.updated_at, p.deleted_at, p.source_backend, p.firestore_update_time,
   pr.id AS author_profile_id, pr.display_name AS author_name, pr.username AS author_username,
   pr.avatar_url AS author_avatar_url, pr.avatar_color AS author_avatar_color,
   (SELECT count(*) FROM likes lcount WHERE lcount.post_id = p.id) AS likes_count,
@@ -164,7 +167,49 @@ async function ensureProfile(ctx: ReturnType<typeof createQueryContext>, viewer:
   [viewer.id, viewer.name || 'Connect user', `user_${viewer.id.replace(/[^a-zA-Z0-9]/g, '').slice(0, 20) || 'connect'}`, viewer.email, viewer.image ?? null, '#4f46e5', stamp, stamp]);
 }
 
-async function queryPosts(ctx: ReturnType<typeof createQueryContext>, viewerId: string | null, options: { cursor: string | null; limit: number; authorId?: string; search?: string; friendsOnly?: boolean; postId?: string }): Promise<{ rows: Record<string, unknown>[]; nextCursor: string | null }> {
+type ProjectionSource = {
+  id: string; author_id: string; visibility: string; source_backend?: string; firestore_update_time?: string | null; media_json?: string | null;
+};
+
+const pendingProjectionChecks = new Map<string, Promise<boolean>>();
+
+function currentFirestoreProjection(source: ProjectionSource, env: Env, request: Request, viewerId: string | null, mediaKey?: string): Promise<boolean> {
+  if (source.source_backend !== 'firestore') return Promise.resolve(true);
+  if (!env.FIREBASE_PROJECT_ID || (!mediaKey && !source.firestore_update_time) || !/^[A-Za-z0-9_-]{1,160}$/.test(source.id)) {
+    return Promise.resolve(false);
+  }
+  const authorization = viewerId ? request.headers.get('authorization') : null;
+  const key = [env.FIREBASE_PROJECT_ID, source.id, source.firestore_update_time, authorization ? viewerId : 'public', mediaKey || 'post'].join('/');
+  const running = pendingProjectionChecks.get(key);
+  if (running) return running;
+  const check = (async () => {
+    const url = new URL(`https://firestore.googleapis.com/v1/projects/${encodeURIComponent(env.FIREBASE_PROJECT_ID!)}/databases/(default)/documents/posts/${encodeURIComponent(source.id)}`);
+    const fields = ['userId', 'authorId', 'uid', 'creatorId', 'visibility', 'privacy', 'privacyType', 'publishedAt', 'scheduledAt', 'deletedAt', 'moderationStatus'];
+    if (mediaKey) fields.push('attachments', 'imageURLs', 'images', 'imageURL', 'videoURL');
+    for (const field of fields) url.searchParams.append('mask.fieldPaths', field);
+    const response = await fetch(url, { headers: authorization ? { Authorization: authorization } : undefined, signal: AbortSignal.timeout(2500) });
+    if (!response.ok) return false;
+    const snapshot = await response.json<{ updateTime: string; fields?: Record<string, Record<string, unknown>> }>();
+    const post = firestoreRecord(snapshot);
+    const visibility = normalizeAiVisibility(post);
+    if (textValue(post, 'userId', 'authorId', 'uid', 'creatorId') !== source.author_id
+      || visibility !== source.visibility || (visibility !== 'public' && !(viewerId && authorization))
+      || post.deletedAt || post.moderationStatus === 'removed' || post.publishedAt === null
+      || safeDate(post.scheduledAt, 0) > now()) return false;
+    if (!mediaKey) return snapshot.updateTime === source.firestore_update_time;
+    const mediaUrl = '/media/' + mediaKey;
+    const currentUrls = firestoreMedia(post).flatMap(item =>
+      [item.url, item.previewUrl, item.thumbnailUrl].filter((value): value is string => typeof value === 'string'));
+    if (currentUrls.some(url => url === mediaUrl || sourceKey(url, env.FIREBASE_PROJECT_ID!, source.author_id) === mediaKey)) return true;
+    return parseJson<Record<string, unknown>[]>(source.media_json, []).some(item =>
+      item.url === mediaUrl && typeof item.originalUrl === 'string' && currentUrls.includes(item.originalUrl as string));
+  })().catch(() => false);
+  pendingProjectionChecks.set(key, check);
+  void check.then(() => pendingProjectionChecks.delete(key));
+  return check;
+}
+
+async function queryPosts(ctx: ReturnType<typeof createQueryContext>, viewerId: string | null, request: Request, env: Env, options: { cursor: string | null; limit: number; authorId?: string; search?: string; friendsOnly?: boolean; postId?: string }): Promise<{ rows: Record<string, unknown>[]; nextCursor: string | null }> {
   const cursor = decodeCursor(options.cursor);
   const visibility = visibilityPredicate(viewerId, 'p');
   const cursorPart = cursorPredicate(cursor, 'p');
@@ -189,12 +234,14 @@ async function queryPosts(ctx: ReturnType<typeof createQueryContext>, viewerId: 
   // The immutable owner ID remains on posts. Current profile fields come from
   // this join; a missing profile uses the safe DTO fallback, never a snapshot.
   const from = options.search ? 'posts p LEFT JOIN profiles pr ON pr.id = p.author_id JOIN posts_fts ON posts_fts.post_id = p.id' : 'posts p LEFT JOIN profiles pr ON pr.id = p.author_id';
-  const rows = await all<PostRow & { liked: number; bookmarked: number }>(ctx, `SELECT ${selectLiked} ${POST_SELECT}
+  const rows = await all<PostRow & ProjectionSource & { liked: number; bookmarked: number }>(ctx, `SELECT ${selectLiked} ${POST_SELECT}
     FROM ${from}
     WHERE ${where.join(' AND ')}
     ORDER BY p.created_at DESC, p.id DESC
     LIMIT ?`, [...bindings, options.limit + 1]);
-  const page = rows.slice(0, options.limit).map((row) => postFromRow(row, viewerId || ''));
+  const candidatePage = rows.slice(0, options.limit);
+  const allowed = await Promise.all(candidatePage.map(row => currentFirestoreProjection(row, env, request, viewerId)));
+  const page = candidatePage.filter((_row, index) => allowed[index]).map(row => postFromRow(row, viewerId || ''));
   const last = rows[options.limit - 1] as PostRow | undefined;
   return { rows: page, nextCursor: rows.length > options.limit && last ? encodeCursor(last.created_at, last.id) : null };
 }
@@ -208,9 +255,9 @@ async function bootstrap(request: Request, env: Env): Promise<Response> {
   const { viewer } = await getViewer(env, request);
   const ctx = createQueryContext(env);
   if (viewer) await ensureProfile(ctx, viewer);
-  const feed = await queryPosts(ctx, viewer?.id ?? null, { cursor: null, limit: 20 });
+  const feed = await queryPosts(ctx, viewer?.id ?? null, request, env, { cursor: null, limit: 20 });
   const profile = viewer ? await getProfile(ctx, viewer.id) : null;
-  return json({ viewer, profile: profileFromRow(profile), feed: feed.rows, nextCursor: feed.nextCursor, database: true }, { headers: { 'Cache-Control': viewer ? 'private, no-store' : 'public, max-age=0, s-maxage=30' } }, ctx.reads);
+  return json({ viewer, profile: profileFromRow(profile), feed: feed.rows, nextCursor: feed.nextCursor, database: true }, { headers: { 'Cache-Control': 'private, no-store' } }, ctx.reads);
 }
 
 async function feed(request: Request, env: Env): Promise<Response> {
@@ -219,8 +266,8 @@ async function feed(request: Request, env: Env): Promise<Response> {
   const { viewer } = await getViewer(env, request);
   const ctx = createQueryContext(env);
   const mode = url.searchParams.get('mode') === 'friends' ? 'friends' : 'recommended';
-  const result = await queryPosts(ctx, viewer?.id ?? null, { cursor: url.searchParams.get('cursor'), limit: normalizeLimit(url.searchParams.get('limit')), friendsOnly: mode === 'friends' });
-  return json({ posts: result.rows, nextCursor: result.nextCursor, mode }, { headers: { 'Cache-Control': viewer ? 'private, no-store' : 'public, max-age=0, s-maxage=15' } }, ctx.reads);
+  const result = await queryPosts(ctx, viewer?.id ?? null, request, env, { cursor: url.searchParams.get('cursor'), limit: normalizeLimit(url.searchParams.get('limit')), friendsOnly: mode === 'friends' });
+  return json({ posts: result.rows, nextCursor: result.nextCursor, mode }, { headers: { 'Cache-Control': 'private, no-store' } }, ctx.reads);
 }
 
 function makeFtsQuery(value: string): string {
@@ -239,7 +286,7 @@ async function search(request: Request, env: Env): Promise<Response> {
   if (!query) return json({ posts: [], profiles: profileRows.map(profileFromRow).filter(Boolean), nextCursor: null, query }, {}, ctx.reads);
   const fts = makeFtsQuery(query);
   if (!fts) return json({ posts: [], profiles: profileRows.map(profileFromRow).filter(Boolean), nextCursor: null, query, tab, authorId: authorId ?? null }, {}, ctx.reads);
-  const result = tab === 'users' ? { rows: [], nextCursor: null } : await queryPosts(ctx, viewer?.id ?? null, { cursor: url.searchParams.get('cursor'), limit: normalizeLimit(url.searchParams.get('limit')), authorId, search: fts });
+  const result = tab === 'users' ? { rows: [], nextCursor: null } : await queryPosts(ctx, viewer?.id ?? null, request, env, { cursor: url.searchParams.get('cursor'), limit: normalizeLimit(url.searchParams.get('limit')), authorId, search: fts });
   return json({ posts: result.rows, profiles: profileRows.map(profileFromRow).filter(Boolean), nextCursor: result.nextCursor, query, tab, authorId: authorId ?? null }, {}, ctx.reads);
 }
 
@@ -250,7 +297,7 @@ async function profile(request: Request, env: Env, profileId: string): Promise<R
   const row = await getProfile(ctx, profileId);
   if (!row) return error('profile_not_found', 404, ctx.reads);
   const url = new URL(request.url);
-  const result = await queryPosts(ctx, viewer?.id ?? null, { cursor: url.searchParams.get('cursor'), limit: normalizeLimit(url.searchParams.get('limit')), authorId: profileId });
+  const result = await queryPosts(ctx, viewer?.id ?? null, request, env, { cursor: url.searchParams.get('cursor'), limit: normalizeLimit(url.searchParams.get('limit')), authorId: profileId });
   return json({ profile: profileFromRow(row), posts: result.rows, nextCursor: result.nextCursor }, {}, ctx.reads);
 }
 
@@ -305,11 +352,41 @@ export async function addPostMediaTickets(env: Env, post: Record<string, unknown
   return { ...post, media: signedMedia };
 }
 
+async function firebasePostComments(request: Request, env: Env, postId: string) {
+  if (!env.FIREBASE_PROJECT_ID) return null;
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(env.FIREBASE_PROJECT_ID)}/databases/(default)/documents:runQuery`;
+  const headers = new Headers({ 'Content-Type': 'application/json' });
+  const bearer = request.headers.get('authorization');
+  if (bearer) headers.set('Authorization', bearer);
+  try {
+    const response = await fetch(url, { method: 'POST', headers, signal: AbortSignal.timeout(5000), body: JSON.stringify({
+      structuredQuery: {
+        from: [{ collectionId: 'comments' }],
+        where: { fieldFilter: { field: { fieldPath: 'postId' }, op: 'EQUAL', value: { stringValue: postId } } },
+        orderBy: [{ field: { fieldPath: 'createdAt' }, direction: 'ASCENDING' }],
+        limit: 100,
+      },
+    }) });
+    if (!response.ok) return null;
+    const rows = await response.json<Array<{ document?: { name?: string; fields?: Record<string, Record<string, unknown>> } }>>();
+    return rows.flatMap(row => {
+      if (!row.document) return [];
+      const comment = firestoreRecord(row.document);
+      if (comment.postId !== postId || comment.deletedAt) return [];
+      return [{
+        id: comment.id, body: textValue(comment, 'text', 'body'), parentCommentId: textValue(comment, 'parentId') || null,
+        authorId: textValue(comment, 'userId', 'authorId'), createdAt: safeDate(comment.createdAt, 0),
+        media: Array.isArray(comment.attachments) ? comment.attachments : [],
+      }];
+    });
+  } catch { return null; }
+}
+
 async function postDetail(request: Request, env: Env, postId: string): Promise<Response> {
   if (!requireDb(env)) return error('database_unavailable', 503);
   const { viewer } = await getViewer(env, request);
   const ctx = createQueryContext(env);
-  let result = await queryPosts(ctx, viewer?.id ?? null, { cursor: null, limit: 1, postId });
+  let result = await queryPosts(ctx, viewer?.id ?? null, request, env, { cursor: null, limit: 1, postId });
   let post = result.rows[0];
   // Firestore is still the write path for the legacy client. Mirror a missing
   // row after applying the same viewer ACL so R2 attachments can receive the
@@ -321,17 +398,33 @@ async function postDetail(request: Request, env: Env, postId: string): Promise<R
   }));
   if ((!post || needsMediaRepair) && env.FIREBASE_PROJECT_ID) {
     const sync = await syncFirebasePost(request, env, postId, undefined, undefined, 20, false, Boolean(needsMediaRepair));
-    result = await queryPosts(ctx, viewer?.id ?? null, { cursor: null, limit: 1, postId });
+    result = await queryPosts(ctx, viewer?.id ?? null, request, env, { cursor: null, limit: 1, postId });
     post = result.rows[0];
     if (!post && sync.sourceUnavailable) return error('post_source_unavailable', 503, ctx.reads);
   }
   if (!post) return error('post_not_found', 404, ctx.reads);
+  const origin = await env.DB.prepare('SELECT source_backend FROM posts WHERE id=?').bind(postId)
+    .first<{ source_backend: string }>();
+  if (origin?.source_backend === 'firestore') {
+    const [comments, withMedia] = await Promise.all([
+      firebasePostComments(request, env, postId),
+      addPostMediaTickets(env, post, viewer?.id ?? null),
+    ]);
+    if (!comments) return error('comments_source_unavailable', 503, ctx.reads);
+    return json({ commentsSource: 'firestore', post: withMedia, comments }, { headers: { 'Cache-Control': 'no-store' } }, ctx.reads);
+  }
+  const commentVisibility = visibilityPredicate(viewer?.id ?? null);
+  const commentBlocks = commentAuthorPredicate(viewer?.id ?? null);
   const comments = await all<Record<string, unknown>>(ctx, `SELECT c.*, pr.id AS author_profile_id, pr.display_name AS author_name, pr.username AS author_username, pr.avatar_url AS author_avatar_url, pr.avatar_color AS author_avatar_color
-    FROM comments c LEFT JOIN profiles pr ON pr.id = c.author_id WHERE c.post_id = ? AND c.deleted_at IS NULL ORDER BY c.created_at ASC, c.id ASC LIMIT 100`, [postId]);
+    FROM comments c JOIN posts p ON p.id=c.post_id LEFT JOIN profiles pr ON pr.id = c.author_id
+    WHERE c.post_id = ? AND c.deleted_at IS NULL AND ${commentVisibility.sql} ${commentBlocks.sql}
+    ORDER BY c.created_at ASC, c.id ASC LIMIT 100`, [postId, ...commentVisibility.bindings, ...commentBlocks.bindings]);
   const postWithMediaTickets = await addPostMediaTickets(env, post, viewer?.id ?? null);
-  return json({ post: postWithMediaTickets, comments: comments.map((comment) => ({
+  return json({ commentsSource: 'd1', post: postWithMediaTickets, comments: comments.map((comment) => ({
     id: comment.id,
     body: comment.body,
+    parentCommentId: comment.parent_comment_id,
+    media: parseJson(comment.media_json as string, []),
     createdAt: comment.created_at,
     author: authorFromRow({
       author_id: String(comment.author_id || ''),
@@ -357,8 +450,8 @@ async function createPost(request: Request, env: Env): Promise<Response> {
   const input = await readBody<{ body?: string; visibility?: string; media?: unknown[]; hashtags?: string[]; mentions?: string[]; replyToPostId?: string; quotedPostId?: string }>(request);
   const body = (input.body || '').trim();
   if (!body || body.length > 5000) return error('body_required_or_too_long', 422, ctx.reads);
-  const postId = await createPostRecord(ctx, { authorId: viewer.id, body, visibility: input.visibility === 'friends' ? 'friends' : 'public', media: input.media || [], hashtags: input.hashtags || [], mentions: input.mentions || [], replyToPostId: input.replyToPostId || null, quotedPostId: input.quotedPostId || null });
-  const result = await queryPosts(ctx, viewer.id, { cursor: null, limit: 1, postId });
+  const postId = await createPostRecord(ctx, { authorId: viewer.id, body, visibility: input.visibility === 'friends' || input.visibility === 'private' ? input.visibility : 'public', media: input.media || [], hashtags: input.hashtags || [], mentions: input.mentions || [], replyToPostId: input.replyToPostId || null, quotedPostId: input.quotedPostId || null });
+  const result = await queryPosts(ctx, viewer.id, request, env, { cursor: null, limit: 1, postId });
   return json({ post: result.rows[0] }, { status: 201 }, ctx.reads);
 }
 
@@ -366,7 +459,7 @@ async function toggleReaction(request: Request, env: Env, postId: string, kind: 
   if (!requireDb(env)) return error('database_unavailable', 503);
   const { viewer, ctx } = await currentViewer(request, env);
   if (!viewer) return error('unauthorized', 401, ctx.reads);
-  if (!(await queryPosts(ctx, viewer.id, { cursor: null, limit: 1, postId })).rows.length) return error('post_not_found', 404, ctx.reads);
+  if (!(await queryPosts(ctx, viewer.id, request, env, { cursor: null, limit: 1, postId })).rows.length) return error('post_not_found', 404, ctx.reads);
   await ensureProfile(ctx, viewer);
   const table = kind === 'like' ? 'likes' : 'bookmarks';
   const existing = await first<Record<string, unknown>>(ctx, `SELECT 1 FROM ${table} WHERE post_id = ? AND user_id = ?`, [postId, viewer.id]);
@@ -412,27 +505,103 @@ async function votePoll(request: Request, env: Env, postId: string): Promise<Res
   }
   if (!Number.isInteger(optionIndex) || optionIndex < 0 || optionIndex > 3) return error('invalid_poll_option', 422, ctx.reads);
   await ensureProfile(ctx, viewer);
-  if (!(await queryPosts(ctx, viewer.id, { cursor: null, limit: 1, postId })).rows.length) return error('poll_not_found_or_inaccessible', 404, ctx.reads);
+  if (!(await queryPosts(ctx, viewer.id, request, env, { cursor: null, limit: 1, postId })).rows.length) return error('poll_not_found_or_inaccessible', 404, ctx.reads);
 
   const recorded = await recordPollVote(ctx, { postId, viewerId: viewer.id, optionIndex });
   if (!recorded.ok) {
     const status = recorded.code === 'poll_not_found' ? 404 : recorded.code === 'invalid_poll_option' ? 422 : 409;
     return error(recorded.code, status, ctx.reads);
   }
-  const fresh = await queryPosts(ctx, viewer.id, { cursor: null, limit: 1, postId });
+  const fresh = await queryPosts(ctx, viewer.id, request, env, { cursor: null, limit: 1, postId });
   return json({ poll: fresh.rows[0]?.poll || null, post: fresh.rows[0] || null }, {}, ctx.reads);
+}
+
+function commentResponse(comment: StoredComment, status: number, reads: number) {
+  return json({
+    id: comment.id, postId: comment.post_id, authorId: comment.author_id, body: comment.body,
+    parentCommentId: comment.parent_comment_id, createdAt: comment.created_at, media: parseJson(comment.media_json, []),
+  }, { status, headers: { 'Cache-Control': 'no-store' } }, reads);
 }
 
 async function addComment(request: Request, env: Env, postId: string): Promise<Response> {
   if (!requireDb(env)) return error('database_unavailable', 503);
-  const { viewer, ctx } = await currentViewer(request, env);
+  const { viewer, source } = await getViewer(env, request);
+  const ctx = createQueryContext(env);
   if (!viewer) return error('unauthorized', 401, ctx.reads);
-  const input = await readBody<{ body?: string; parentCommentId?: string }>(request);
-  const body = (input.body || '').trim();
-  if (!body || body.length > 2000) return error('body_required_or_too_long', 422, ctx.reads);
+  const input = await readBody<{ body?: unknown; parentCommentId?: unknown; id?: unknown; mediaKeys?: unknown }>(request);
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return error('invalid_comment', 422, ctx.reads);
+  const body = typeof input.body === 'string' ? input.body.trim() : '';
+  const commentId = input.id === undefined ? id() : input.id;
+  const parentId = input.parentCommentId ?? null;
+  const keys = input.mediaKeys ?? [];
+  const validId = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9_-]{1,160}$/.test(value);
+  if (!validId(postId) || !validId(commentId) || (parentId !== null && !validId(parentId)) || !Array.isArray(keys)
+    || keys.length > COMMENT_IMAGES_MAX || new Set(keys).size !== keys.length
+    || (input.body !== undefined && typeof input.body !== 'string') || Array.from(body).length > 2000
+    || (!body && !keys.length)) return error('invalid_comment', 422, ctx.reads);
+
+  const target = await getD1CommentPost(ctx, viewer.id, postId);
+  // No projection is required to write a comment to a Firestore-native post.
+  // The canonical Firestore transaction, using the verified caller token, decides whether a post can be replied to.
+  const authorization = request.headers.get('authorization');
+  const useFirestore = target?.backend !== 'd1' && source === 'firebase_bearer'
+    && Boolean(authorization && env.FIREBASE_PROJECT_ID);
+  if (!target && !useFirestore) return error('post_not_found', 404, ctx.reads);
+  if (target?.backend === 'firestore' && !useFirestore) return error('use_firestore_comment_source', 409, ctx.reads);
+  if (useFirestore && Array.from(body).length > 500) return error('invalid_comment', 422, ctx.reads);
+  for (const key of keys) {
+    if (typeof key !== 'string') return error('invalid_comment_media', 422, ctx.reads);
+    if (useFirestore) {
+      const scope = COMMENT_MEDIA_KEY.exec(key);
+      if (!scope || scope[1] !== viewer.id || scope[2] !== postId || scope[3] !== commentId) {
+        return error('invalid_comment_media', 422, ctx.reads);
+      }
+    } else {
+      const scope = parseD1CommentMediaKey(key);
+      if (!scope || scope.ownerId !== viewer.id || scope.postId !== postId || scope.commentId !== commentId) {
+        return error('invalid_comment_media', 422, ctx.reads);
+      }
+    }
+  }
+
+  const viewerId = viewer.id;
+  function existingResponse(comment: StoredComment) {
+    const media = parseJson<{ key: string }[]>(comment.media_json, []);
+    return comment.author_id === viewerId && comment.body === body && comment.parent_comment_id === parentId
+      && JSON.stringify(media.map(item => item.key)) === JSON.stringify(keys)
+      ? commentResponse(comment, 200, ctx.reads)
+      : error('comment_id_in_use', 409, ctx.reads);
+  }
+  if (!useFirestore) {
+    const existing = await getVisibleCommentRecord(ctx, postId, commentId, viewerId);
+    if (existing) return existingResponse(existing);
+  }
+  const attachments = await readCommentImages(env.MEDIA, keys, now());
+  if (!attachments) return error('comment_media_not_uploaded', 422, ctx.reads);
+  if (useFirestore) {
+    const canonicalProjection = await env.DB.prepare(
+      "SELECT author_id FROM posts WHERE id=? AND source_backend='firestore'",
+    ).bind(postId).first<{ author_id: string }>();
+    if (canonicalProjection && !await legacyPostViewerCanRead(env.DB, viewerId, canonicalProjection.author_id, 'public')) {
+      return error('post_not_found', 404, ctx.reads);
+    }
+    const result = await commitFirebaseComment(firebaseCommentEndpoint(env.FIREBASE_PROJECT_ID!), authorization!, {
+      id: commentId, postId, userId: viewerId, body, parentCommentId: parentId, images: attachments,
+    });
+    if (!result.ok) return error(result.code, result.status, ctx.reads);
+    return commentResponse({
+      id: commentId, post_id: postId, author_id: viewerId, body, parent_comment_id: parentId,
+      created_at: result.createdAt, media_json: JSON.stringify(attachments),
+    }, result.status, ctx.reads);
+  }
   await ensureProfile(ctx, viewer);
-  const commentId = await createCommentRecord(ctx, { postId, authorId: viewer.id, body, parentCommentId: input.parentCommentId || null });
-  return json({ id: commentId, body }, { status: 201 }, ctx.reads);
+  const created = await createCommentRecord(ctx, {
+    id: commentId, postId, authorId: viewerId, body, parentCommentId: parentId, media: attachments,
+  });
+  if (created) return commentResponse(created, 201, ctx.reads);
+  const concurrent = await getVisibleCommentRecord(ctx, postId, commentId, viewerId);
+  if (concurrent) return existingResponse(concurrent);
+  return error(parentId ? 'comment_parent_not_found' : 'comment_not_saved', 409, ctx.reads);
 }
 
 async function updateProfile(request: Request, env: Env, profileId: string): Promise<Response> {
@@ -449,8 +618,46 @@ async function updateProfile(request: Request, env: Env, profileId: string): Pro
   return json({ profile: profileFromRow(await getProfile(ctx, profileId)) }, {}, ctx.reads);
 }
 
+const COMMENT_MEDIA_KEY = /^comment-media\/([A-Za-z0-9_-]{1,160})\/([A-Za-z0-9_-]{1,160})\/([A-Za-z0-9_-]{1,160})\/[A-Za-z0-9_-]+\.[A-Za-z0-9]+$/;
+
+async function canReadCommentMedia(request: Request, env: Env, key: string): Promise<boolean> {
+  const match = COMMENT_MEDIA_KEY.exec(key);
+  if (!match || !env.FIREBASE_PROJECT_ID || !requireDb(env)) return false;
+  const [, ownerId, postId, commentId] = match;
+  const { viewer } = await getViewer(env, request);
+  const authorization = request.headers.get('authorization');
+  if (authorization && !viewer) return false;
+  const headers = viewer && authorization ? { Authorization: authorization } : undefined;
+  const base = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(env.FIREBASE_PROJECT_ID)}/databases/(default)/documents`;
+  async function read(path: string) {
+    const response = await fetch(`${base}/${path}`, { headers, signal: AbortSignal.timeout(5000) });
+    return response.ok ? firestoreRecord(await response.json<{ fields?: Record<string, Record<string, unknown>> }>()) : null;
+  }
+  const [post, comment] = await Promise.all([read(`posts/${postId}`), read(`comments/${commentId}`)]);
+  if (!post || !comment || post.deletedAt || post.moderationStatus === 'removed' || comment.deletedAt
+    || post.publishedAt === null || safeDate(post.scheduledAt, 0) > now() || comment.postId !== postId || comment.userId !== ownerId) return false;
+  const attachments = Array.isArray(comment.attachments) ? comment.attachments : [];
+  if (!attachments.some(item => item && typeof item === 'object' && item.storagePath === key && item.url === `/media/${key}`)) return false;
+  const authorId = textValue(post, 'userId', 'authorId', 'uid');
+  const visibility = normalizeAiVisibility(post);
+  if (!authorId || !visibility) return false;
+  const viewerId = viewer?.id || null;
+  if (ownerId !== authorId && !await legacyPostViewerCanRead(env.DB, viewerId, ownerId, 'public')) return false;
+  if (!await legacyPostViewerCanRead(env.DB, viewerId, authorId, 'public')) return false;
+  if (visibility === 'public' || authorId === viewerId) return true;
+  if (visibility !== 'friends' || !viewerId) return false;
+  const friendshipId = [authorId, viewerId].sort().join('_');
+  const friendship = await read(`friendships/${encodeURIComponent(friendshipId)}`);
+  return friendship?.status === 'accepted' && [friendship.userId, friendship.friendId].includes(authorId)
+    && [friendship.userId, friendship.friendId].includes(viewerId);
+}
+
 function userMediaKeyFailureReason(key: string, viewerId: string): string | null {
   const parts = key.split('/');
+  if (parts[0] === 'comment-media') {
+    const match = COMMENT_MEDIA_KEY.exec(key);
+    return !match ? 'invalid_structure' : match[1] !== viewerId ? 'owner_mismatch' : null;
+  }
   if (parts.length < 3) return 'invalid_structure';
   if (parts[0] !== 'posts' && parts[0] !== 'profiles') return 'invalid_namespace';
   if (!/^[A-Za-z0-9_-]{1,160}$/.test(parts[1])) return 'invalid_owner_segment';
@@ -489,8 +696,16 @@ export async function media(request: Request, env: Env, key: string): Promise<Re
   if (!env.MEDIA) return error('media_unavailable', 503);
   if (request.method === 'GET' || request.method === 'HEAD') {
     key = canonicalPostMediaKey(key) || key;
-    const protectedMedia = key.startsWith('migration/') || key.startsWith('posts/');
-    if (protectedMedia) {
+    const commentMedia = key.startsWith('comment-media/');
+    const d1CommentMedia = key.startsWith('d1-comment-media/');
+    const protectedMedia = commentMedia || d1CommentMedia || key.startsWith('migration/') || key.startsWith('posts/');
+    if (d1CommentMedia) {
+      if (!requireDb(env)) return error('media_not_found', 404);
+      const { viewer } = await getViewer(env, request);
+      if (!await canReadD1CommentMedia(env.DB, viewer?.id ?? null, key)) return error('media_not_found', 404);
+    } else if (commentMedia) {
+      if (!await canReadCommentMedia(request, env, key).catch(() => false)) return error('media_not_found', 404);
+    } else if (protectedMedia) {
       if (!requireDb(env) || !safeProtectedMediaKey(key)) return error('media_not_found', 404);
       const { viewer } = await getViewer(env, request);
       const ticket = new URL(request.url).searchParams.get('ticket');
@@ -504,7 +719,7 @@ export async function media(request: Request, env: Env, key: string): Promise<Re
       const postPredicate = grant ? 'AND p.id = ?' : '';
       const postBindings = grant ? [grant.postId] : [];
       const profileReference = grant ? '' : `UNION ALL
-        SELECT 1 AS allowed FROM profiles pr WHERE pr.avatar_url=? OR pr.cover_url=?`;
+        SELECT 1 AS allowed, NULL id, NULL author_id, NULL visibility, NULL source_backend, NULL firestore_update_time, NULL media_json FROM profiles pr WHERE pr.avatar_url=? OR pr.cover_url=?`;
       const mediaURL = `/media/${key}`;
       const nestedOwnerId = key.match(/^posts\/([A-Za-z0-9_-]{1,160})\//)?.[1];
       const nestedMigrationPostId = key.match(/^migration\/([A-Za-z0-9_-]{1,160})\//)?.[1];
@@ -518,7 +733,7 @@ export async function media(request: Request, env: Env, key: string): Promise<Re
         : nestedMigrationPostId && nestedMigrationPostId !== 'legacy'
           ? [nestedMigrationPostId, mediaURL, mediaURL]
           : [];
-      const visibleReference = await env.DB.prepare(`SELECT 1 AS allowed FROM posts p
+      const visibleReference = await env.DB.prepare(`SELECT 1 AS allowed, p.id, p.author_id, p.visibility, p.source_backend, p.firestore_update_time, p.media_json FROM posts p
         WHERE ${visibility.sql}
           ${postPredicate}
           AND EXISTS (
@@ -529,8 +744,10 @@ export async function media(request: Request, env: Env, key: string): Promise<Re
         ${profileReference}
         LIMIT 1`)
         .bind(...visibility.bindings, ...postBindings, mediaURL, ...nestedReferenceBindings, ...(grant ? [] : [mediaURL, mediaURL]))
-        .first<{ allowed: number }>();
+        .first<ProjectionSource & { allowed: number }>();
       if (!visibleReference) return error('media_not_found', 404);
+      const usesPrivateGrant = grant && visibleReference.visibility !== 'public' && !request.headers.has('authorization');
+      if (!usesPrivateGrant && !await currentFirestoreProjection(visibleReference, env, request, viewerId, key)) return error('media_not_found', 404);
     }
     if (request.method === 'HEAD') {
       let metadata: R2Object | null = null;
@@ -543,6 +760,7 @@ export async function media(request: Request, env: Env, key: string): Promise<Re
       metadata.writeHttpMetadata(headers);
       headers.set('Cache-Control', protectedMedia ? 'private, no-store' : 'public, max-age=31536000, immutable');
       headers.set('Accept-Ranges', 'bytes');
+      headers.set('X-Content-Type-Options', 'nosniff');
       if (protectedMedia) headers.set('Vary', 'Authorization, Cookie');
       headers.set('ETag', metadata.httpEtag);
       headers.set('Content-Length', String(metadata.size));
@@ -566,6 +784,7 @@ export async function media(request: Request, env: Env, key: string): Promise<Re
       metadata.writeHttpMetadata(headers);
       headers.set('Cache-Control', protectedMedia ? 'private, no-store' : 'public, max-age=31536000, immutable');
       headers.set('Accept-Ranges', 'bytes');
+      headers.set('X-Content-Type-Options', 'nosniff');
       headers.set('Content-Range', `bytes */${metadata.size}`);
       headers.set('Content-Length', '0');
       if (protectedMedia) headers.set('Vary', 'Authorization, Cookie');
@@ -577,6 +796,7 @@ export async function media(request: Request, env: Env, key: string): Promise<Re
     object.writeHttpMetadata(headers);
     headers.set('Cache-Control', protectedMedia ? 'private, no-store' : 'public, max-age=31536000, immutable');
     headers.set('Accept-Ranges', 'bytes');
+    headers.set('X-Content-Type-Options', 'nosniff');
     if (protectedMedia) headers.set('Vary', 'Authorization, Cookie');
     headers.set('ETag', object.httpEtag);
     if (requestedRange) {
@@ -608,6 +828,24 @@ export async function media(request: Request, env: Env, key: string): Promise<Re
       hasSessionCookie: Boolean(request.headers.get('cookie')),
     }));
     return error('unauthorized', 401);
+  }
+  if (key.startsWith('d1-comment-media/')) {
+    const scope = parseD1CommentMediaKey(key);
+    if (!scope || scope.ownerId !== viewer.id) return error('invalid_media_key', 422);
+    if (request.method !== 'PUT') return error('method_not_allowed', 405);
+    const target = await getD1CommentPost(createQueryContext(env), viewer.id, scope.postId);
+    if (!target) return error('post_not_found', 404);
+    if (target.backend !== 'd1') return error('use_firestore_comment_source', 409);
+    const type = (request.headers.get('content-type') || '').split(';', 1)[0].trim().toLowerCase();
+    if (!isCommentImageType(type)) return error('unsupported_media_type', 415);
+    const size = Number(request.headers.get('content-length'));
+    if (!Number.isSafeInteger(size) || size <= 0 || size > COMMENT_IMAGE_MAX_BYTES || !request.body) return error('media_too_large', 413);
+    const stored = await env.MEDIA.put(key, request.body, { httpMetadata: { contentType: type }, onlyIf: { etagDoesNotMatch: '*' } });
+    if (!stored) {
+      const existing = await env.MEDIA.head(key);
+      if (!existing || existing.size !== size || existing.httpMetadata?.contentType !== type) return error('media_key_in_use', 409);
+    }
+    return json({ key, url: '/media/' + key }, { status: stored ? 201 : 200 });
   }
   const keyFailureReason = userMediaKeyFailureReason(key, viewer.id);
   if (keyFailureReason) {
@@ -886,7 +1124,7 @@ async function syncAdminFirebasePost(request: Request, env: Env, postId: string)
   const authorId = textValue(record, 'userId', 'authorId', 'uid', 'creatorId');
   if (!authorId || normalizeVisibility(record) !== 'public' || record.deletedAt) return error('post_not_found', 404);
   const ctx = createQueryContext(env);
-  const createdAt = safeDate(record.createdAt);
+  const createdAt = safeDate(record.publishedAt || record.scheduledAt || record.createdAt);
   // The endpoint is admin-authenticated and only imports the exact public
   // Firestore document fetched above. Feed posts commonly belong to another
   // author, so ensure the D1 foreign-key parent without trusting client data.
@@ -958,7 +1196,7 @@ export async function syncFirebasePost(request: Request, env: Env, postId: strin
     if (canForwardBearer) headers.set('Authorization', authorization);
     const documentUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(env.FIREBASE_PROJECT_ID)}/databases/(default)/documents/posts/${encodeURIComponent(postId)}`;
     const metadataUrl = new URL(documentUrl);
-    for (const fieldPath of ['userId', 'authorId', 'uid', 'creatorId', 'visibility', 'privacy', 'privacyType', 'deletedAt']) metadataUrl.searchParams.append('mask.fieldPaths', fieldPath);
+    for (const fieldPath of ['userId', 'authorId', 'uid', 'creatorId', 'visibility', 'privacy', 'privacyType', 'deletedAt', 'moderationStatus', 'publishedAt', 'scheduledAt']) metadataUrl.searchParams.append('mask.fieldPaths', fieldPath);
     const metadataResponse = await fetch(metadataUrl, { headers, signal: AbortSignal.timeout(5_000) });
     if (!metadataResponse.ok) {
       if (metadataResponse.status === 404 && existing && (existing.firestore_update_time || existing.author_id === expectedAuthorId || existing.author_id === viewer?.id)) {
@@ -969,6 +1207,7 @@ export async function syncFirebasePost(request: Request, env: Env, postId: strin
     }
     const metadataDocument = await metadataResponse.json<{ name?: string; updateTime?: string; fields?: Record<string, Record<string, unknown>> }>();
     const metadata = firestoreRecord(metadataDocument);
+    if (metadata.publishedAt === null || safeDate(metadata.scheduledAt, 0) > now()) return { synced: false };
     const metadataAuthorId = textValue(metadata, 'userId', 'authorId', 'uid', 'creatorId');
     const metadataVisibility = normalizeAiVisibility(metadata);
     const metadataUpdateTime = typeof metadataDocument.updateTime === 'string' ? metadataDocument.updateTime : '';
@@ -1098,7 +1337,7 @@ export async function syncFirebasePost(request: Request, env: Env, postId: strin
       trace('media_repaired', { mediaCount: mediaItems.length, aclChecked: true });
       return { synced: true };
     }
-    const createdAt = safeDate(record.createdAt);
+    const createdAt = safeDate(record.publishedAt || record.scheduledAt || record.createdAt);
     await run(syncContext, `INSERT OR IGNORE INTO profiles(id, display_name, username, avatar_color, created_at, updated_at)
       VALUES(?, 'Connect user', ?, '#4f46e5', ?, ?)`, [authorId, usernameFor({ id: authorId }, authorId), createdAt, createdAt]);
     await upsertImportedPost(syncContext, [
@@ -1560,6 +1799,9 @@ export default {
     }
   },
   async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
+    if (env.DB && env.MEDIA) {
+      await sweepD1CommentMedia(env.DB, env.MEDIA, now()).catch(() => console.warn('comment_media_sweep_failed'));
+    }
     if (env.DB) {
       await Promise.all([cleanupAiStorage(env.DB), refreshEndpointPolicies(env)]);
       await scheduledAiPredeploy(env);
