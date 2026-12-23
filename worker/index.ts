@@ -455,11 +455,35 @@ async function createPost(request: Request, env: Env): Promise<Response> {
   if (!requireDb(env)) return error('database_unavailable', 503);
   const { viewer, ctx } = await currentViewer(request, env);
   if (!viewer) return error('unauthorized', 401, ctx.reads);
-  await ensureProfile(ctx, viewer);
   const input = await readBody<{ body?: string; visibility?: string; media?: unknown[]; hashtags?: string[]; mentions?: string[]; replyToPostId?: string; quotedPostId?: string }>(request);
-  const body = (input.body || '').trim();
-  if (!body || body.length > 5000) return error('body_required_or_too_long', 422, ctx.reads);
-  const postId = await createPostRecord(ctx, { authorId: viewer.id, body, visibility: input.visibility === 'friends' || input.visibility === 'private' ? input.visibility : 'public', media: input.media || [], hashtags: input.hashtags || [], mentions: input.mentions || [], replyToPostId: input.replyToPostId || null, quotedPostId: input.quotedPostId || null });
+  const body = typeof input?.body === 'string' ? input.body.trim() : '';
+  const suppliedMedia = input?.media ?? [];
+  if (!Array.isArray(suppliedMedia) || suppliedMedia.length > 10 || (input?.body != null && typeof input.body !== 'string')) {
+    return error('invalid_post', 422, ctx.reads);
+  }
+  if ((!body && !suppliedMedia.length) || body.length > 5000) return error('body_required_or_too_long', 422, ctx.reads);
+  const normalizedMedia: Record<string, unknown>[] = [];
+  const ownMedia = (value: unknown) => {
+    if (typeof value !== 'string' || !value.startsWith('/media/posts/') || /[?#]/.test(value)) return null;
+    return canonicalPostMediaKey(value.slice('/media/'.length), viewer.id);
+  };
+  for (const item of suppliedMedia) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return error('invalid_post_media', 422, ctx.reads);
+    const record = item as Record<string, unknown>;
+    const key = ownMedia(record.url);
+    const optionalRoutes = [record.previewUrl, record.thumbnailUrl];
+    if (!key || optionalRoutes.some(url => url && !ownMedia(url))) return error('invalid_post_media', 422, ctx.reads);
+    normalizedMedia.push({ ...record, storagePath: key, objectKey: key, url: `/media/${key}` });
+  }
+  const related = new Set([input.replyToPostId, input.quotedPostId].filter(Boolean));
+  for (const targetId of related) {
+    if (typeof targetId !== 'string' || !/^[A-Za-z0-9_-]{1,160}$/.test(targetId)
+      || !(await queryPosts(ctx, viewer.id, request, env, { cursor: null, limit: 1, postId: targetId })).rows.length) {
+      return error('post_not_found', 404, ctx.reads);
+    }
+  }
+  await ensureProfile(ctx, viewer);
+  const postId = await createPostRecord(ctx, { authorId: viewer.id, body, visibility: input.visibility === 'friends' || input.visibility === 'private' ? input.visibility : 'public', media: normalizedMedia, hashtags: input.hashtags || [], mentions: input.mentions || [], replyToPostId: input.replyToPostId || null, quotedPostId: input.quotedPostId || null });
   const result = await queryPosts(ctx, viewer.id, request, env, { cursor: null, limit: 1, postId });
   return json({ post: result.rows[0] }, { status: 201 }, ctx.reads);
 }
@@ -773,11 +797,16 @@ export async function media(request: Request, env: Env, key: string): Promise<Re
       const visibility = visibilityPredicate(viewerId, 'p');
       const postPredicate = grant ? 'AND p.id = ?' : '';
       const postBindings = grant ? [grant.postId] : [];
-      const profileReference = grant ? '' : `UNION ALL
-        SELECT 1 AS allowed, NULL id, NULL author_id, NULL visibility, NULL content_source, NULL firestore_update_time, NULL media_json FROM profiles pr WHERE pr.avatar_url=? OR pr.cover_url=?`;
       const mediaURL = `/media/${key}`;
       const nestedOwnerId = key.match(/^posts\/([A-Za-z0-9_-]{1,160})\//)?.[1];
       const nestedMigrationPostId = key.match(/^migration\/([A-Za-z0-9_-]{1,160})\//)?.[1];
+      const ownerScope = nestedOwnerId ? 'AND p.author_id=?' : "AND p.content_source<>'local'";
+      const profileScope = nestedOwnerId ? 'AND pr.id=?' : `AND EXISTS (
+        SELECT 1 FROM legacy_media_map lm WHERE lm.object_key=?
+        AND substr(lm.source_path,1,length('profiles/' || pr.id || '/'))='profiles/' || pr.id || '/')`;
+      const profileReference = grant ? '' : `UNION ALL
+        SELECT 1 AS allowed, NULL id, NULL author_id, NULL visibility, NULL content_source, NULL firestore_update_time, NULL media_json
+        FROM profiles pr WHERE (pr.avatar_url=? OR pr.cover_url=?) ${profileScope}`;
       const nestedReference = nestedOwnerId
         ? `OR (p.author_id=? AND (json_extract(p.media_json, '$[' || item.key || '].thumbnailUrl')=? OR json_extract(p.media_json, '$[' || item.key || '].previewUrl')=?))`
         : nestedMigrationPostId && nestedMigrationPostId !== 'legacy'
@@ -791,6 +820,7 @@ export async function media(request: Request, env: Env, key: string): Promise<Re
       const visibleReference = await env.DB.prepare(`SELECT 1 AS allowed, p.id, p.author_id, p.visibility, p.content_source, p.firestore_update_time, p.media_json FROM posts p
         WHERE ${visibility.sql}
           ${postPredicate}
+          ${ownerScope}
           AND EXISTS (
             SELECT 1 FROM json_each(COALESCE(p.media_json, '[]')) item
             WHERE json_extract(p.media_json, '$[' || item.key || '].url')=?
@@ -798,7 +828,8 @@ export async function media(request: Request, env: Env, key: string): Promise<Re
           )
         ${profileReference}
         LIMIT 1`)
-        .bind(...visibility.bindings, ...postBindings, mediaURL, ...nestedReferenceBindings, ...(grant ? [] : [mediaURL, mediaURL]))
+        .bind(...visibility.bindings, ...postBindings, ...(nestedOwnerId ? [nestedOwnerId] : []),
+          mediaURL, ...nestedReferenceBindings, ...(grant ? [] : [mediaURL, mediaURL, nestedOwnerId || key]))
         .first<ProjectionSource & { allowed: number }>();
       if (!visibleReference) return error('media_not_found', 404);
       const usesPrivateGrant = grant && visibleReference.visibility !== 'public' && !request.headers.has('authorization');

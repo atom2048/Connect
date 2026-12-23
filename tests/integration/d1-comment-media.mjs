@@ -40,6 +40,13 @@ await send(postPath + '/comments', { body: 'guest' }, null, 401);
 const privateComment = await send(privatePath + '/comments', { body: 'owner only' }, alice.cookie, 201);
 await send(postPath + '/comments', { body: 'wrong parent', parentCommentId: privateComment.id }, bob.cookie, 409);
 const blob = new Blob([Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j2ioAAAAASUVORK5CYII=', 'base64')], { type: 'image/png' });
+const protectedPostMedia = `/media/posts/${alice.id}/${crypto.randomUUID()}.png`;
+assert.equal((await fetch(origin + protectedPostMedia, { method: 'PUT', headers: headers(alice.cookie), body: blob })).status, 201);
+await send('/api/posts', { visibility: 'private', media: [{ kind: 'image', url: protectedPostMedia }] }, alice.cookie, 201);
+await send('/api/posts', { media: [{ kind: 'image', url: protectedPostMedia }] }, bob.cookie, 422);
+await send('/api/posts', { body: 'wrong quote source', quotedPostId: privatePost.id }, bob.cookie, 404);
+assert.equal((await fetch(origin + protectedPostMedia)).status, 404);
+assert.equal((await fetch(origin + protectedPostMedia, { headers: headers(alice.cookie) })).status, 200);
 const replyId = crypto.randomUUID();
 const keys = Array.from({ length: 2 }, (_, index) => `d1-comment-media/${bob.id}/${publicPost.id}/${replyId}/image_${index}.png`);
 for (const key of keys) {
