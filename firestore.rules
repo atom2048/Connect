@@ -264,9 +264,16 @@ service cloud.firestore {
     match /comments/{commentId} {
       allow get: if (resource == null && isAuth()) || mayReadCommentsOn(resource.data.postId);
       allow list: if mayReadCommentsOn(resource.data.postId) || isFieldOwner('userId');
-      allow create: if validNewComment();
+      allow create: if validNewComment()
+        && (request.resource.data.get('attachments', []).size() == 0
+          || !exists(/databases/$(database)/documents/users/$(request.auth.uid)/retiredCommentMedia/$(commentId)));
       allow update: if mayReadCommentsOn(resource.data.postId) && (isCommentContentUpdate() || isCommentLikeMetricUpdate());
       allow delete: if isFieldOwner('userId');
+    }
+
+    match /users/{userId}/retiredCommentMedia/{commentId} {
+      allow get: if isOwner(userId);
+      allow list, write: if false;
     }
 
     // Comment likes collection

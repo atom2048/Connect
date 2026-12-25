@@ -5,6 +5,7 @@ import { getAuth as getAdminAuth } from 'firebase-admin/auth';
 import { initializeApp as initializeAdminApp, deleteApp as deleteAdminApp } from 'firebase-admin/app';
 import { getFirestore as getAdminFirestore, Timestamp as AdminTimestamp, FieldValue, FieldPath } from 'firebase-admin/firestore';
 import { commitFirebaseComment, firebaseCommentEndpoint } from '../../worker/firebaseComments.ts';
+import { createCommentMediaCleanupHandler } from '../../api/_comment-media-cleanup.js';
 import { archiveLegacyQuoteSnapshots } from '../../functions/lib/legacy-quote-archive.js';
 import { publishScheduledPost, publishScheduledPosts, scheduledPostTaskTime } from '../../functions/lib/scheduled-posts.js';
 import { initializeApp, deleteApp } from 'firebase/app';
@@ -29,13 +30,14 @@ const admin = getAdminFirestore(adminApp);
 const { createContentHandler } = await import('../../api/content.js');
 const handleContent = createContentHandler(admin,
   request => getAdminAuth(adminApp).verifyIdToken(request.headers.authorization.slice(7)));
+const handleCleanup = createCommentMediaCleanupHandler(admin, 'emulator-fixture-secret');
 const server = createServer(async (request, response) => {
   const chunks = [];
   for await (const chunk of request) chunks.push(chunk);
   request.body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
   response.status = code => { response.statusCode = code; return response; };
   response.json = body => response.end(JSON.stringify(body));
-  await handleContent(request, response);
+  await (request.url === '/cleanup' ? handleCleanup : handleContent)(request, response);
 });
 server.listen(0, '127.0.0.1');
 await once(server, 'listening');
@@ -130,6 +132,34 @@ try {
   await content('invalid', { action: 'feed' }, 401);
   const image = { kind: 'image', name: 'fixture.png', storagePath: 'fixture', url: '/media/fixture' };
   const reply = await save(replyAuthor, 'public-post', root, '', [image]);
+  const cleanup = (token, candidates) => fetch(`http://127.0.0.1:${server.address().port}/cleanup`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+    body: JSON.stringify({ candidates }),
+  });
+  const expiredId = 'expired-upload-fixture';
+  const cleanupCandidates = [{ ownerId: replyAuthor.uid, commentId: reply }, { ownerId: replyAuthor.uid, commentId: expiredId }];
+  assert.equal((await cleanup('unauthorized', cleanupCandidates)).status, 404);
+  const cleanupResponse = await cleanup('emulator-fixture-secret', cleanupCandidates);
+  assert.equal(cleanupResponse.status, 200);
+  assert.deepEqual((await cleanupResponse.json()).abandoned, [cleanupCandidates[1]]);
+  const ownMarker = doc(replyAuthor.db, 'users', replyAuthor.uid, 'retiredCommentMedia', expiredId);
+  assert.equal((await getDoc(ownMarker)).exists(), true);
+  await assert.rejects(getDoc(doc(owner.db, ownMarker.path)), { code: 'permission-denied' });
+  await assert.rejects(deleteDoc(ownMarker), { code: 'permission-denied' });
+  const retryData = { postId: 'public-post', parentId: root, text: '', userId: replyAuthor.uid, attachments: [image], createdAt: serverTimestamp() };
+  await assert.rejects(setDoc(doc(replyAuthor.db, 'comments', expiredId), retryData), { code: 'permission-denied' });
+  await setDoc(doc(replyAuthor.db, 'comments', expiredId + '-retry'), retryData);
+  const raceId = 'retirement-race-fixture';
+  const [retirement, publication] = await Promise.allSettled([
+    cleanup('emulator-fixture-secret', [{ ownerId: replyAuthor.uid, commentId: raceId }]).then(async response => {
+      assert.equal(response.status, 200);
+      return (await response.json()).abandoned.length;
+    }),
+    setDoc(doc(replyAuthor.db, 'comments', raceId), retryData),
+  ]);
+  assert.equal(retirement.status, 'fulfilled');
+  assert.notEqual(retirement.value === 1, publication.status === 'fulfilled');
   const nested = await save(owner, 'public-post', reply, 'with attachments', [image, { ...image, name: 'second.png' }]);
   assert.equal((await getDoc(doc(owner.db, 'comments', nested))).data().attachments.length, 2);
   await assert.rejects(save(replyAuthor, 'private-post', null, 'denied'), { code: 'permission-denied' });

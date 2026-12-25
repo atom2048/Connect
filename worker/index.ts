@@ -31,7 +31,7 @@ import { AiPredeployError, runAiPredeploy } from './ai/predeploy';
 import { createMediaAccessTicket, verifyMediaAccessTicket } from './mediaAccess';
 import { parseMediaByteRange, resolveMediaByteRange } from './mediaRange';
 import { canonicalPostMediaKey, postMediaObjectKeys, referencedLegacyObject, resolveLegacyMediaObjects, sourceKey } from './legacyMedia';
-import { COMMENT_IMAGE_MAX_BYTES, COMMENT_IMAGES_MAX, canReadD1CommentMedia, commentAuthorPredicate, getD1CommentPost, isCommentImageType, parseD1CommentMediaKey, readCommentImages, sweepD1CommentMedia } from './commentMedia';
+import { COMMENT_IMAGE_MAX_BYTES, COMMENT_IMAGES_MAX, FIRESTORE_COMMENT_MEDIA_PATH as COMMENT_MEDIA_KEY, canReadD1CommentMedia, commentAuthorPredicate, getD1CommentPost, isCommentImageType, parseD1CommentMediaKey, readCommentImages, sweepD1CommentMedia, sweepFirestoreCommentMedia } from './commentMedia';
 import { createCommentRecord, getVisibleCommentRecord, type StoredComment, createPostRecord, markImportedPostDeleted, recordPollVote, replaceImportedMedia, updateImportedPostVisibility, upsertImportedComment, upsertImportedPost } from './repositories/content';
 import { commitFirebaseComment, firebaseCommentEndpoint } from './firebaseComments';
 import { handleModerationRequest } from './moderation';
@@ -650,8 +650,6 @@ async function updateProfile(request: Request, env: Env, profileId: string): Pro
   } catch { return error('username_taken', 409, ctx.reads); }
   return json({ profile: profileFromRow(await getProfile(ctx, profileId)) }, {}, ctx.reads);
 }
-
-const COMMENT_MEDIA_KEY = /^comment-media\/([A-Za-z0-9_-]{1,160})\/([A-Za-z0-9_-]{1,160})\/([A-Za-z0-9_-]{1,160})\/[A-Za-z0-9_-]+\.[A-Za-z0-9]+$/;
 
 async function canonicalFirestoreRecord(projectId: string, path: string, authorization: string | null) {
   const endpoint = firebaseCommentEndpoint(projectId);
@@ -1914,6 +1912,11 @@ export default {
   async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
     if (env.DB && env.MEDIA) {
       await sweepD1CommentMedia(env.DB, env.MEDIA, now()).catch(() => console.warn('comment_media_sweep_failed'));
+      if (env.COMMENT_MEDIA_CLEANUP_ORIGIN && env.COMMENT_MEDIA_CLEANUP_SECRET) {
+        await sweepFirestoreCommentMedia(env.DB, env.MEDIA, now(), env.COMMENT_MEDIA_CLEANUP_ORIGIN, env.COMMENT_MEDIA_CLEANUP_SECRET)
+          .then(counts => console.log(JSON.stringify({ event: 'firestore_comment_media_sweep', ...counts })))
+          .catch(() => console.warn('firestore_comment_media_sweep_failed'));
+      }
     }
     if (env.DB) {
       await Promise.all([cleanupAiStorage(env.DB), refreshEndpointPolicies(env)]);

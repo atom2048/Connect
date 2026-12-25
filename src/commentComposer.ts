@@ -127,10 +127,10 @@ export function bindCommentComposer(options: {
     sending = true;
     submit.disabled = attach.disabled = input.readOnly = true;
     const parent = options.getParent();
-    const id = draftId;
-    writeDraft();
     let created: SavedComment;
-    try {
+    async function persistDraft() {
+      const id = draftId;
+      writeDraft();
       prepared ??= await uploadComposerAttachments(files.map(entry => entry.file), async (file, index) => {
         await sniffAttachmentMimeType(file);
         const safeName = createPostMediaStoragePath(authorId, file, 'attachment', String(index)).split('/').at(-1);
@@ -138,7 +138,20 @@ export function bindCommentComposer(options: {
         return uploadAttachmentFile(file, path);
       });
       await writeMedia();
-      created = await addComment({ id, postId, userId: authorId, text, attachments: prepared, parentId: parent?.id });
+      return addComment({ id, postId, userId: authorId, text, attachments: prepared, parentId: parent?.id });
+    }
+    try {
+      try {
+        created = await persistDraft();
+      } catch (error) {
+        if (!(error instanceof Error) || error.message !== 'comment_media_expired' || !files.length) throw error;
+        const retryKey = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('comment-media-retry:' + draftId));
+        draftId = Array.from(new Uint8Array(retryKey), byte => byte.toString(16).padStart(2, '0')).join('');
+        prepared = undefined;
+        writeDraft();
+        await writeMedia();
+        created = await persistDraft();
+      }
     } catch (error) {
       console.error('Comment submission failed', error instanceof Error ? error.name : '');
       options.onError(t('コメント投稿に失敗しました'));
@@ -148,7 +161,7 @@ export function bindCommentComposer(options: {
       submit.disabled = attach.disabled = input.readOnly = false;
     }
     const saved = loadDraft();
-    if (!saved || saved.id === id) {
+    if (!saved || saved.id === draftId) {
       try { localStorage.removeItem(storageKey); } catch { /* Unavailable storage. */ }
       void deleteDraftMedia(authorId, mediaId).catch(() => {});
     }

@@ -144,6 +144,7 @@ test('a failed image reply keeps the draft and sends both attachments on retry',
     payload = route.request().postDataJSON();
     requestIds.push(payload?.id);
     if (saves === 1) return route.fulfill({ status: 503 });
+    if (saves === 2) return route.fulfill({ status: 410 });
     await route.fulfill({ json: { ...payload, id: 'saved-reply' } });
   });
   await page.route('**/src/db.ts*', route => route.fulfill({
@@ -158,6 +159,7 @@ test('a failed image reply keeps the draft and sends both attachments on retry',
       export async function uploadComposerAttachments(files, upload) { return Promise.all(files.map(upload)); }
       export async function addComment(input) {
         const response = await fetch('/api/test/save-comment', { method: 'POST', body: JSON.stringify(input) });
+        if (response.status === 410) throw new Error('comment_media_expired');
         if (!response.ok) throw new Error('fixture retry');
         return response.json();
       }
@@ -207,8 +209,9 @@ test('a failed image reply keeps the draft and sends both attachments on retry',
   await expect(page.getByRole('status')).toHaveText('saved-reply');
   await expect(page.locator('textarea')).toHaveValue('');
   await expect(page.locator('.comment-media-preview img')).toHaveCount(0);
-  expect(saves).toBe(2);
+  expect(saves).toBe(3);
   expect(requestIds[0]).toBe(requestIds[1]);
+  expect(requestIds[2]).not.toBe(requestIds[1]);
   expect(payload).toMatchObject({ postId: 'post-1', parentId: 'nested-parent', text: 'ネストされた返信', attachments: [
     { name: '一枚目', storagePath: expect.stringMatching(/^comment-media\/viewer\/post-1\/[^/]+\/attachment_.+\.png$/) },
     { name: '三枚目.png' },

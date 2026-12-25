@@ -2029,6 +2029,13 @@ export async function addComment(data: CreateCommentInput): Promise<CommentRecor
     transaction.set(docRef, comment);
     transaction.update(doc(db, 'posts', data.postId), { commentsCount: increment(1) });
     return { ...comment, id: docRef.id, createdAt: Timestamp.now() } as CommentRecord;
+  }).catch(async (error: unknown) => {
+    const code = (error as { code?: string })?.code;
+    if (data.id && comment.attachments.length && code === 'permission-denied' && auth.currentUser?.uid === data.userId) {
+      const marker = await getDocFromServer(doc(db, 'users', data.userId, 'retiredCommentMedia', data.id)).catch((): null => null);
+      if (marker?.exists()) throw new Error('comment_media_expired');
+    }
+    throw error;
   });
   performance.measure('connect:comment:save', { start: started, end: performance.now() });
   return result;

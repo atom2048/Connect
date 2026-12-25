@@ -10,6 +10,8 @@ export interface Env {
   BETTER_AUTH_SECRET?: string;
   BETTER_AUTH_URL?: string;
   FIREBASE_PROJECT_ID?: string;
+  COMMENT_MEDIA_CLEANUP_ORIGIN?: string;
+  COMMENT_MEDIA_CLEANUP_SECRET?: string;
   MIGRATION_TOKEN?: string;
   VAPID_PUBLIC_KEY?: string;
   VAPID_PRIVATE_KEY?: string;

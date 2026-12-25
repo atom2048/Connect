@@ -1,9 +1,11 @@
 import { visibilityPredicate, type QueryContext } from './lib';
 
 const COMMENT_MEDIA_PATH = /^d1-comment-media\/([A-Za-z0-9_-]{1,160})\/([A-Za-z0-9_-]{1,160})\/([A-Za-z0-9_-]{1,160})\/(image_[A-Za-z0-9_-]{1,80}\.[a-z0-9]{1,8})$/;
+export const FIRESTORE_COMMENT_MEDIA_PATH = /^comment-media\/([A-Za-z0-9_-]{1,160})\/([A-Za-z0-9_-]{1,160})\/([A-Za-z0-9_-]{1,160})\/[A-Za-z0-9_-]+\.[A-Za-z0-9]+$/;
 export const COMMENT_IMAGE_MAX_BYTES = 15 * 1024 * 1024;
 export const COMMENT_IMAGES_MAX = 10;
 const COMMENT_UPLOAD_LIFETIME_MS = 24 * 60 * 60 * 1000;
+const FIRESTORE_ORPHAN_GRACE_MS = 7 * COMMENT_UPLOAD_LIFETIME_MS;
 const TYPES = new Set(['image/avif', 'image/webp', 'image/jpeg', 'image/png', 'image/gif', 'image/bmp', 'image/heic', 'image/heif']);
 
 export type CommentImage = { key: string; url: string; kind: 'image'; mimeType: string; size: number };
@@ -78,4 +80,39 @@ export async function sweepD1CommentMedia(db: D1Database, bucket: R2Bucket, now:
   }
   await db.prepare('INSERT INTO comment_media_sweep(id,cursor) VALUES (1,?) ON CONFLICT(id) DO UPDATE SET cursor=excluded.cursor')
     .bind(page.truncated ? page.cursor : '').run();
+}
+
+export async function sweepFirestoreCommentMedia(
+  db: D1Database, bucket: R2Bucket, now: number, origin: string, secret: string,
+) {
+  const endpoint = new URL('/api/comment-media-cleanup', origin);
+  if (endpoint.protocol !== 'https:' || !secret) throw new Error('comment_media_cleanup_not_configured');
+  const state = await db.prepare('SELECT firestore_cursor FROM comment_media_sweep WHERE id=1').first<{ firestore_cursor: string }>();
+  const page = await bucket.list({ prefix: 'comment-media/', limit: 32, cursor: state?.firestore_cursor || undefined });
+  const expired = page.objects.flatMap(object => {
+    const match = FIRESTORE_COMMENT_MEDIA_PATH.exec(object.key);
+    if (!match || now - object.uploaded.getTime() <= FIRESTORE_ORPHAN_GRACE_MS) return [];
+    return [{ key: object.key, ownerId: match[1], commentId: match[3] }];
+  });
+  let deleted = 0;
+  if (expired.length) {
+    const candidates = expired.map(({ ownerId, commentId }) => ({ ownerId, commentId }));
+    const response = await fetch(endpoint, {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
+      headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ candidates }),
+    });
+    if (!response.ok) throw new Error('comment_media_cleanup_verification_failed');
+    const { abandoned } = await response.json<{ abandoned: Array<{ ownerId: string; commentId: string }> }>();
+    if (!Array.isArray(abandoned)) throw new Error('invalid_cleanup_response');
+    const retired = new Set(abandoned.map(({ ownerId, commentId }) => `${ownerId}/${commentId}`));
+    const keys = expired.filter(item => retired.has(`${item.ownerId}/${item.commentId}`)).map(item => item.key);
+    if (keys.length) {
+      await bucket.delete(keys);
+      deleted = keys.length;
+    }
+  }
+  await db.prepare('INSERT INTO comment_media_sweep(id,firestore_cursor) VALUES (1,?) ON CONFLICT(id) DO UPDATE SET firestore_cursor=excluded.firestore_cursor')
+    .bind(page.truncated ? page.cursor : '').run();
+  return { listed: page.objects.length, eligible: expired.length, deleted };
 }

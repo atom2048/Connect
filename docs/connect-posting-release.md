@@ -19,6 +19,7 @@
 8. 旧添付では Worker の `/api/media/legacy` が現行の投稿・コメントの閲覧権限を確認し、D1 の `legacy_media_map` に登録済みの R2 オブジェクトに対して有効期限 2 分の URL を発行する。2026-12-23 の本番調査では対象 238 の旧 Firebase URL がすべて 403 を返した。
    Firebase Storage SDK と旧 DM に対するクライアント直接アクセスは配信中のルールと同じく拒否する。
 9. Firestore と D1 のアクセス制御を確認する。Firestore の直接読み取りと Vercel のコンテンツ API は Firestore の `userBlocks` を適用する。D1 の公開・メディア・コメント API は D1 のブロックを適用する。本番 D1 のブロックは 2026-12-23 時点で 0 件。
+10. Firestore コメント添付の回収を有効にする場合は、D1 の `0013_firestore_comment_media_cleanup.sql`、新クライアントと確認 API、Firestore Rules の順に反映する。Vercel 本番と Worker に専用の `COMMENT_MEDIA_CLEANUP_SECRET` を設定し、最後に Worker の回収処理を有効にする。既存の Cron で 7 日を超えた添付を検査し、Firestore が送信 ID を廃止したものだけを削除する。回収を停止する場合は Worker の秘密値を外し、既存の廃止記録と Firestore Rules を保持する。
 
 ## 切り戻し
 
