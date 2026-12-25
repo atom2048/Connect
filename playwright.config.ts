@@ -5,7 +5,8 @@ const launchOptions = process.env.VERCEL === '1'
     const serverlessChromium = (await import('@sparticuz/chromium')).default;
     return {
       executablePath: await serverlessChromium.executablePath(),
-      args: serverlessChromium.args,
+      // The Vercel build runs multiple isolated contexts per browser.
+      args: serverlessChromium.args.filter(arg => arg !== '--single-process'),
     };
   })()
   : undefined;
