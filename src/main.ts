@@ -2,7 +2,8 @@ import './style.css';
 
 import { APP_ICON_PATH } from './config.ts';
 import { calculateBottomNavigationContentInset } from './bottomNavigation.ts';
-import { getState, setState, onStateChange, toggleTheme, applyTheme } from './state.ts';
+import { getState, setState, onStateChange } from './state.ts';
+import { bindThemeSwitch, themeSwitchMarkup } from './themeSwitch.ts';
 import { initAuthListener } from './auth.ts';
 import { t, getLocale, setLocale, getLocales } from './i18n.ts';
 import { normalizeProfileBio } from './utils.ts';
@@ -103,10 +104,6 @@ function bindLazyVideoLoader(): void {
     },
   });
 }
-function setTextIfPresent(target: Element | null | undefined, text: string): void {
-  if (target) target.textContent = text;
-}
-
 /**
  * The shell is rendered before Firebase restores a persisted session. Keep
  * the anonymous login affordance initially, then swap in the authenticated
@@ -374,11 +371,13 @@ function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
+let unbindThemeSwitch: (() => void) | undefined;
+
 function renderAppShell(): void {
   const app = document.getElementById('app');
   if (!app) throw new Error('Missing #app root element');
   const currentUser = getState('user');
-  const theme = getState('theme');
+  unbindThemeSwitch?.();
   document.getElementById('bottom-nav')?.remove();
 
   app.innerHTML = `
@@ -390,10 +389,7 @@ function renderAppShell(): void {
           <span class="header-logo-text">Connect</span>
         </a>
         <div class="header-actions">
-          <button id="theme-toggle-btn" class="header-icon-btn" title="${t('テーマ切替')}" aria-label="${t('テーマ切替')}">
-            <span class="header-action-icon">${theme === 'light' ? '🌙' : '☀️'}</span>
-            <span class="header-action-label">${t('テーマ')}</span>
-          </button>
+          ${themeSwitchMarkup()}
           <div id="account-controls" data-authenticated="${currentUser ? 'true' : 'false'}">${accountControlsMarkup(!!currentUser)}</div>
         </div>
       </div>
@@ -429,9 +425,7 @@ function renderAppShell(): void {
   `);
   trackBottomNavigationInset();
 
-  // 言語トグル
-  // テーマトグル
-  document.getElementById('theme-toggle-btn')?.addEventListener('click', toggleTheme);
+  unbindThemeSwitch = bindThemeSwitch(app.querySelector<HTMLButtonElement>('#theme-toggle-btn')!);
 
   // アクティブなナビゲーションをハイライト
   updateActiveNav();
@@ -956,10 +950,6 @@ async function initApp() {
 
   // State subscriptions are installed once; retry creates only a new load
   // session and never duplicates these listeners.
-  onStateChange('theme', (theme) => {
-    const btn = document.getElementById('theme-toggle-btn');
-    if (btn) setTextIfPresent(btn.querySelector('.header-action-icon'), theme === 'light' ? '🌙' : '☀️');
-  });
   onStateChange('userProfile', (profile) => updateCurrentUserComposerAvatars(profile));
   onStateChange('unreadNotifications', (count) => updateNotificationBadges(count));
   window.addEventListener('hashchange', () => updateActiveNav());

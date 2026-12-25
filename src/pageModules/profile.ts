@@ -1,7 +1,7 @@
 import { buildExploreRouteHash } from '../exploreRouteState.ts';
 import { openEditPostModal } from './home.ts';
 import { chooseDraftAction } from '../modalInteractions.ts';
-import { getState, setState } from '../state.ts';
+import { getState, setState, toggleTheme } from '../state.ts';
 import { attachmentDisplayURL } from '../attachments.ts';
 import { escapeHtml, formatTime, formatRelativeTime, getFirebaseErrorMessage, isIndexError, getFirestoreIndexUrl, normalizeProfileBio } from '../utils.ts';
 import { t } from '../i18n.ts';
@@ -789,7 +789,10 @@ export async function renderSettingsPage() {
           <h2>${t('表示')}</h2>
           <p>${t('画面の見た目を切り替えます')}</p>
         </div>
-        <button class="settings-row" id="settings-theme"><span>${t('テーマ切替')}</span><strong>☾</strong></button>
+        <button type="button" class="settings-row" id="settings-theme" role="switch" aria-checked="${getState('theme') === 'dark'}">
+          <span>${t('ダークモード')}</span>
+          <strong aria-hidden="true"><span class="theme-setting-on">${t('オン')}</span><span class="theme-setting-off">${t('オフ')}</span></strong>
+        </button>
       </section>
       <section class="settings-section" id="settings-ai-analysis" hidden>
         <div class="settings-section-header">
@@ -898,7 +901,7 @@ export async function renderSettingsPage() {
   });
   document.getElementById('settings-edit-profile')?.addEventListener('click', () => { if (profile) openEditProfileModal(profile); });
   void setupAiPreferenceSettings(container);
-  document.getElementById('settings-theme')?.addEventListener('click', () => document.getElementById('theme-toggle-btn')?.click());
+  document.getElementById('settings-theme')?.addEventListener('click', toggleTheme);
   document.getElementById('settings-logout')?.addEventListener('click', async () => {
     const button = document.getElementById('settings-logout') as HTMLButtonElement | null;
     if (!button || button.disabled || !window.confirm(t('ログアウトしますか？'))) return;

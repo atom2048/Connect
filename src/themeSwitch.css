@@ -1,0 +1,122 @@
+.header-actions .theme-switch {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  margin-inline: -4px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+  transition: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.theme-switch:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -1px;
+}
+
+.theme-switch-dome {
+  --glass-top: color-mix(in srgb, #fffdf7d9, #384364c9 var(--theme-dark));
+  --glass-base: color-mix(in srgb, #e8d8b9ae, #171f35bf var(--theme-dark));
+  --glass-edge: color-mix(in srgb, #9d82634d, #9fafe346 var(--theme-dark));
+  --glass-rim: color-mix(in srgb, #fffefd, #c9d7ff85 var(--theme-dark));
+  --glass-inset: color-mix(in srgb, #885b2926, #020713b8 var(--theme-dark));
+  --glass-shadow: color-mix(in srgb, #523b201f, #02051255 var(--theme-dark));
+  --glass-reflection: color-mix(in srgb, #fef8ebd9, #9ea8e953 var(--theme-dark));
+  --glass-caustic: color-mix(in srgb, #bda7da3b, #797cc473 var(--theme-dark));
+
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  overflow: hidden;
+  isolation: isolate;
+  border: 1px solid var(--glass-edge);
+  border-radius: 50%;
+  background: linear-gradient(155deg, var(--glass-top), var(--glass-base));
+  box-shadow:
+    inset 0 1px 1px var(--glass-rim),
+    inset 0 -2px 4px var(--glass-inset),
+    0 2px 5px var(--glass-shadow);
+  transition: scale 140ms cubic-bezier(.2, .75, .4, 1.15);
+  pointer-events: none;
+}
+
+.theme-switch-dome::before {
+  content: '';
+  position: absolute;
+  inset: -5px;
+  background:
+    radial-gradient(ellipse 24px 12px at 34% 23%, var(--glass-reflection), transparent 90%),
+    radial-gradient(ellipse 13px 7px at 71% 77%, var(--glass-caustic), transparent 90%),
+    radial-gradient(ellipse 14px 7px at 66% 89%, var(--glass-reflection), transparent 80%);
+  transform: translate(var(--theme-reflection), calc(var(--theme-reflection) * -.55));
+}
+
+@media (hover: hover) {
+  .theme-switch:hover .theme-switch-dome {
+    --glass-edge: color-mix(in srgb, #8879a776, #adbbef80 var(--theme-dark));
+  }
+}
+
+.theme-switch:active .theme-switch-dome {
+  scale: .95;
+  transition-duration: 70ms;
+}
+
+.theme-switch-icon {
+  position: relative;
+  width: 24px;
+  height: 24px;
+  transform: scale(var(--theme-icon-x), var(--theme-icon-y));
+}
+
+.theme-celestial-rays {
+  fill: none;
+  stroke: #a46b31;
+  stroke-linecap: round;
+}
+
+.theme-celestial-shadow {
+  stop-color: color-mix(in srgb, #98602e, #b7c8ec var(--theme-silver));
+}
+
+.theme-celestial-light {
+  stop-color: color-mix(in srgb, color-mix(in srgb, #c58946, #ffdb99 var(--theme-eclipse)), #f5f8ff var(--theme-silver));
+}
+
+.theme-celestial-disc {
+  stroke: color-mix(in srgb, color-mix(in srgb, #884f2760, #ffd6a1 var(--theme-eclipse)), #eef5ffc0 var(--theme-silver));
+  stroke-width: .55;
+}
+
+.theme-celestial-rim {
+  stroke: color-mix(in srgb, transparent, #fff0cc var(--theme-eclipse));
+  stroke-width: 1.05;
+}
+
+.settings-row[aria-checked='false'] .theme-setting-on,
+.settings-row[aria-checked='true'] .theme-setting-off {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .theme-switch-dome { transition: none; }
+  .theme-switch:active .theme-switch-dome { scale: 1; }
+}
+
+@media (forced-colors: active) {
+  .theme-switch-dome { border-color: ButtonText; }
+  .theme-switch:focus-visible { outline-color: Highlight; }
+  .theme-switch-icon mask { forced-color-adjust: none; }
+  .theme-celestial-disc { fill: ButtonText; stroke: ButtonText; }
+  .theme-celestial-rays { stroke: ButtonText; }
+}

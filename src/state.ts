@@ -52,10 +52,14 @@ export function onStateChange<K extends StateKey>(key: K, callback: StateListene
 
 export function toggleTheme(): void {
   const newTheme: AppState['theme'] = state.theme === 'light' ? 'dark' : 'light';
-  setState('theme', newTheme);
-  localStorage.setItem('connect-theme', newTheme);
-  localStorage.removeItem('theme');
   applyTheme(newTheme);
+  setState('theme', newTheme);
+  try {
+    localStorage.setItem('connect-theme', newTheme);
+    localStorage.removeItem('theme');
+  } catch {
+    // Keep the current session usable when storage is blocked.
+  }
 }
 
 export function applyTheme(theme: AppState['theme'] = state.theme): void {
@@ -70,8 +74,8 @@ if (systemThemeMedia) {
     if (storedManualTheme()) return;
     const next = systemTheme();
     if (state.theme !== next) {
-      setState('theme', next);
       applyTheme(next);
+      setState('theme', next);
     }
   };
   if (systemThemeMedia.addEventListener) systemThemeMedia.addEventListener('change', updateSystemTheme);
