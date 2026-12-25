@@ -26,8 +26,8 @@ export function bindLazyVideoLoader(root: Document, options: LazyVideoLoaderOpti
     event.preventDefault();
     event.stopPropagation();
     if (button.dataset.videoLoading === 'true') return;
-    const player = button.closest<HTMLElement>('.post-video, .comment-video');
-    const video = player?.querySelector<HTMLVideoElement>('video[data-src]');
+    const player = button.closest<HTMLElement>('.post-video, .comment-video, .comment-audio');
+    const video = player?.querySelector<HTMLMediaElement>('video[data-src], audio[data-src]');
     const sourceURL = button.dataset.videoSrc || video?.dataset.src || '';
     const postId = button.dataset.postId || player?.dataset.postId || video?.dataset.postId || '';
     const commentId = player?.closest<HTMLElement>('.comment[data-comment-id]')?.dataset.commentId;
@@ -73,7 +73,8 @@ export function bindLazyVideoLoader(root: Document, options: LazyVideoLoaderOpti
           }, { once: true });
         }
         if (player) player.dataset.videoResolvedSrc = source;
-        options.bindVideoLongPress?.(video);
+        if (video instanceof HTMLVideoElement) options.bindVideoLongPress?.(video);
+        video.hidden = false;
         button.hidden = true;
       } catch (error) {
         options.onSourceError?.({ postId: postId || 'unknown', reason: error instanceof Error ? error.message : 'unknown' });

@@ -705,24 +705,38 @@ async function legacyMediaAccess(request: Request, env: Env): Promise<Response> 
   return json({ url: `/media/${key}?ticket=${encodeURIComponent(ticket)}` }, { headers: { 'Cache-Control': 'private, no-store' } });
 }
 
-async function canReadCommentMedia(request: Request, env: Env, key: string): Promise<boolean> {
+async function authorizeCommentMedia(request: Request, env: Env, key: string): Promise<{ viewerId: string | null } | null> {
   const match = COMMENT_MEDIA_KEY.exec(key);
-  if (!match || !env.FIREBASE_PROJECT_ID || !requireDb(env)) return false;
+  if (!match || !env.FIREBASE_PROJECT_ID || !requireDb(env)) return null;
   const [, ownerId, postId, commentId] = match;
   const { viewer, source } = await getViewer(env, request);
   const authorization = request.headers.get('authorization');
-  if (authorization && source !== 'firebase_bearer') return false;
+  if (authorization && source !== 'firebase_bearer') return null;
   const [post, comment] = await Promise.all([
     canonicalFirestoreRecord(env.FIREBASE_PROJECT_ID, `posts/${postId}`, authorization),
     canonicalFirestoreRecord(env.FIREBASE_PROJECT_ID, `comments/${commentId}`, authorization),
   ]);
-  if (!post || !comment || comment.deletedAt || comment.postId !== postId || comment.userId !== ownerId) return false;
+  if (!post || !comment || comment.deletedAt || comment.postId !== postId || comment.userId !== ownerId) return null;
   const attachments = Array.isArray(comment.attachments) ? comment.attachments : [];
-  if (!attachments.some(item => item && typeof item === 'object' && item.storagePath === key && item.url === `/media/${key}`)) return false;
+  if (!attachments.some(item => item && typeof item === 'object' && item.storagePath === key && item.url === `/media/${key}`)) return null;
   const authorId = textValue(post, 'userId', 'authorId', 'uid');
   const viewerId = authorization ? viewer?.id ?? null : null;
-  if (ownerId !== authorId && !await legacyPostViewerCanRead(env.DB, viewerId, ownerId, 'public')) return false;
-  return canReadFirestoreMediaPost(env.DB, env.FIREBASE_PROJECT_ID, post, viewerId, authorization);
+  if (ownerId !== authorId && !await legacyPostViewerCanRead(env.DB, viewerId, ownerId, 'public')) return null;
+  return await canReadFirestoreMediaPost(env.DB, env.FIREBASE_PROJECT_ID, post, viewerId, authorization) ? { viewerId } : null;
+}
+
+export async function commentMediaAccess(request: Request, env: Env): Promise<Response> {
+  if (!env.MEDIA || !env.LOG_PSEUDONYM_MASTER_SECRET) return error('media_unavailable', 503);
+  const input = await readBody<{ key?: unknown }>(request);
+  const key = input?.key;
+  const scope = typeof key === 'string' ? COMMENT_MEDIA_KEY.exec(key) : null;
+  if (!scope || typeof key !== 'string') return error('invalid_media_reference', 422);
+  const grant = await authorizeCommentMedia(request, env, key).catch(() => null);
+  if (!grant) return error('media_not_found', 404);
+  const ticket = await createMediaAccessTicket(env.LOG_PSEUDONYM_MASTER_SECRET,
+    { key, postId: scope[2], viewerId: grant.viewerId }, now(), 120);
+  return json({ url: `/media/${key}?ticket=${encodeURIComponent(ticket)}` },
+    { headers: { 'Cache-Control': 'private, no-store' } });
 }
 
 function userMediaKeyFailureReason(key: string, viewerId: string): string | null {
@@ -749,10 +763,13 @@ const SUPPORTED_USER_MEDIA_TYPES = new Set([
   'application/pdf', 'application/zip', 'application/octet-stream', 'text/plain',
 ]);
 
-function supportedUserMediaType(value: unknown): string | null {
+function supportedUserMediaType(value: unknown, allowGenericCommentFile = false): string | null {
   if (typeof value !== 'string') return null;
   const type = value.split(';', 1)[0].trim().toLowerCase();
-  return SUPPORTED_USER_MEDIA_TYPES.has(type) ? type : null;
+  if (SUPPORTED_USER_MEDIA_TYPES.has(type)) return type;
+  // Keep other document formats downloadable without serving active content.
+  return allowGenericCommentFile && /^(application|text)\/[a-z0-9][a-z0-9.+-]*$/.test(type)
+    ? 'application/octet-stream' : null;
 }
 
 function safeProtectedMediaKey(key: string): boolean {
@@ -783,7 +800,15 @@ export async function media(request: Request, env: Env, key: string): Promise<Re
       const { viewer } = await getViewer(env, request);
       if (!await canReadD1CommentMedia(env.DB, viewer?.id ?? null, key)) return error('media_not_found', 404);
     } else if (commentMedia) {
-      if (!await canReadCommentMedia(request, env, key).catch(() => false)) return error('media_not_found', 404);
+      const scope = COMMENT_MEDIA_KEY.exec(key);
+      const ticket = new URL(request.url).searchParams.get('ticket');
+      if (!scope) return error('media_not_found', 404);
+      if (ticket && !request.headers.has('authorization')) {
+        const grant = await verifyMediaAccessTicket(env.LOG_PSEUDONYM_MASTER_SECRET || '', ticket, key);
+        if (grant?.postId !== scope[2]) return error('media_not_found', 404);
+      } else if (!await authorizeCommentMedia(request, env, key).catch(() => null)) {
+        return error('media_not_found', 404);
+      }
     } else if (protectedMedia) {
       if (!requireDb(env) || !safeProtectedMediaKey(key)) return error('media_not_found', 404);
       const { viewer } = await getViewer(env, request);
@@ -966,7 +991,7 @@ export async function media(request: Request, env: Env, key: string): Promise<Re
   if (request.method === 'POST') {
     const input = await readBody<{ action?: unknown; contentType?: unknown; size?: unknown; uploadId?: unknown; parts?: unknown }>(request);
     if (input.action === 'initiate') {
-      const type = supportedUserMediaType(input.contentType);
+      const type = supportedUserMediaType(input.contentType, key.startsWith('comment-media/'));
       const size = Number(input.size);
       if (!type) return error('unsupported_media_type', 415);
       if (!Number.isSafeInteger(size) || size <= MAX_R2_SINGLE_PUT_BYTES || size > MAX_R2_OBJECT_BYTES) return error('media_too_large', 413);
@@ -1002,7 +1027,7 @@ export async function media(request: Request, env: Env, key: string): Promise<Re
     return json({ partNumber, etag: part.etag });
   }
   if (contentLength > MAX_R2_SINGLE_PUT_BYTES) return error('media_too_large', 413);
-  const type = supportedUserMediaType(request.headers.get('content-type') || 'application/octet-stream');
+  const type = supportedUserMediaType(request.headers.get('content-type') || 'application/octet-stream', key.startsWith('comment-media/'));
   if (!type) return error('unsupported_media_type', 415);
   await env.MEDIA.put(key, request.body, { httpMetadata: { contentType: type } });
   return json({ key, url: `/media/${key}` }, { status: 201 });
@@ -1830,6 +1855,7 @@ async function route(request: Request, env: Env): Promise<Response> {
   }
   if (path === '/api/posts' && request.method === 'POST') return createPost(request, env);
   if (path === '/api/media/legacy' && request.method === 'POST') return legacyMediaAccess(request, env);
+  if (path === '/api/media/comment' && request.method === 'POST') return commentMediaAccess(request, env);
   const mediaMatch = path.match(/^\/media\/(.+)$/);
   if (mediaMatch) {
     const key = decodeURIComponent(mediaMatch[1]);

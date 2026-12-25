@@ -2191,6 +2191,15 @@ body.comment-modal-open .modal-container {
 .comment-file-link:hover,
 .dm-msg-file-link:hover { background: var(--primary-light); }
 
+.comment-file-link {
+  max-width: 100%;
+}
+
+.comment-file-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .comment-image img,
 .comment-video video {
   max-width: 100%;

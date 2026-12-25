@@ -461,10 +461,15 @@ export function renderComment(comment: RenderComment, author: Partial<UserProfil
     }
     if (attachment.kind === 'image') return `<div class="comment-image"><img src="${previewUrl}" alt="${name}" loading="lazy" decoding="async" onerror="this.parentElement.style.display='none'"></div>`;
     if (attachment.kind === 'video') return `<div class="comment-video comment-video-lazy" data-post-id="${escapeHtml(comment.postId || '')}"><button type="button" class="media-play-overlay" data-action="load-video" data-video-src="${playableUrl}" aria-label="${t('動画を再生')}">▶</button><video data-src="${playableUrl}" controls preload="none" playsinline></video></div>`;
-    const legacy = isLegacyFirebaseMediaURL(attachment.url, 'comments');
-    if (attachment.kind === 'audio') return `<div class="comment-audio"><audio ${legacy ? 'data-comment-legacy-media' : 'src'}="${url}" controls preload="none"></audio></div>`;
+    const protectedAttachment = attachment.url.startsWith('/media/comment-media/') || isLegacyFirebaseMediaURL(attachment.url, 'comments');
+    if (attachment.kind === 'audio' && protectedAttachment) {
+      return `<div class="comment-audio" data-post-id="${escapeHtml(comment.postId || '')}"><button type="button" class="btn btn-secondary btn-sm" data-action="load-video" data-video-src="${url}">${t('音声を再生')}</button><audio data-src="${url}" controls preload="none" hidden></audio></div>`;
+    }
+    if (attachment.kind === 'audio') return `<div class="comment-audio"><audio src="${url}" controls preload="none"></audio></div>`;
     const size = attachment.size ? ` <span class="comment-file-size">${escapeHtml(formatFileSize(attachment.size))}</span>` : '';
-    return `<div class="comment-file"><a ${legacy ? 'data-comment-legacy-media' : 'href'}="${url}" target="_blank" rel="noopener noreferrer" class="comment-file-link">＋ ${name}${size}</a></div>`;
+    return protectedAttachment
+      ? `<div class="comment-file"><button type="button" class="comment-file-link btn btn-secondary btn-sm" data-comment-file="${url}" data-file-name="${name}"><span class="comment-file-name">＋ ${name}</span>${size}</button></div>`
+      : `<div class="comment-file"><a href="${url}" target="_blank" rel="noopener noreferrer" class="comment-file-link">＋ ${name}${size}</a></div>`;
   }).join('');
   const likeCount = comment.likesCount || 0;
   const likeBtnClass = liked ? 'comment-like-btn liked' : 'comment-like-btn';

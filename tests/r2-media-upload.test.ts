@@ -7,7 +7,7 @@ vi.mock('../worker/auth', () => ({
   getViewer: vi.fn(async () => ({ auth: null, viewer: { id: 'synthetic-viewer', name: 'Synthetic viewer', email: '' }, source: 'firebase_bearer' })),
 }));
 
-const { media } = await import('../worker/index');
+const { media, commentMediaAccess } = await import('../worker/index');
 
 function uploadEnvironment(size = 17 * 1024 * 1024) {
   const put = vi.fn(async () => undefined);
@@ -281,5 +281,50 @@ describe('comment media authorization', () => {
     expect((await media(upload, env, key.replace('synthetic-viewer', 'other-person'))).status).toBe(422);
     expect((await media(upload, env, key)).status).toBe(201);
     expect(put).toHaveBeenCalledOnce();
+  });
+
+  it('stores arbitrary comment documents as downloads without relaxing post uploads', async () => {
+    const { env, put } = uploadEnvironment();
+    const headers = authHeaders({ 'Content-Type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'Content-Length': '3' });
+    const documentKey = key.replace('picture.png', 'file.docx');
+    const upload = () => new Request(request.url, { method: 'PUT', headers, body: 'doc' });
+    expect((await media(upload(), env, 'posts/synthetic-viewer/file.docx')).status).toBe(415);
+    expect((await media(upload(), env, documentKey)).status).toBe(201);
+    expect(put).toHaveBeenCalledExactlyOnceWith(documentKey, expect.anything(), { httpMetadata: { contentType: 'application/octet-stream' } });
+  });
+
+  it('issues a short playback URL only to an authorized reader of the exact attachment', async () => {
+    const { env } = uploadEnvironment();
+    env.FIREBASE_PROJECT_ID = 'demo-connect-ux';
+    env.LOG_PSEUDONYM_MASTER_SECRET = 'synthetic-media-secret';
+    env.DB = { prepare: () => ({ bind: () => ({ first: async () => ({ allowed: 1 }) }) }) } as unknown as Env['DB'];
+    const head = vi.fn(async () => ({
+      writeHttpMetadata: (headers: Headers) => headers.set('Content-Type', 'video/mp4'),
+      httpEtag: '"video"', size: 7,
+    }));
+    env.MEDIA!.head = head as unknown as R2Bucket['head'];
+    const videoKey = key.replace('picture.png', 'clip.mp4');
+    vi.stubGlobal('fetch', vi.fn(async input => String(input).endsWith('/posts/post-1')
+      ? resource({ userId: string('synthetic-viewer'), visibility: string('private') })
+      : resource({
+        userId: string('synthetic-viewer'), postId: string('post-1'),
+        attachments: { arrayValue: { values: [{ mapValue: { fields: { storagePath: string(videoKey), url: string('/media/' + videoKey) } } }] } },
+      })));
+    const issue = (target: string, headers?: HeadersInit) => commentMediaAccess(new Request(request.url, {
+      method: 'POST', headers, body: JSON.stringify({ key: target }),
+    }), env);
+    try {
+      expect((await issue(videoKey)).status).toBe(404);
+      expect((await issue(key, authHeaders())).status).toBe(404);
+      const grant = await issue(videoKey, authHeaders());
+      expect(grant.status).toBe(200);
+      const { url } = await grant.json<{ url: string }>();
+      const playback = new Request(new URL(url, request.url), { method: 'HEAD' });
+      expect((await media(playback, env, videoKey)).status).toBe(200);
+      expect((await media(playback, env, key)).status).toBe(404);
+      expect(head).toHaveBeenCalledExactlyOnceWith(videoKey);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

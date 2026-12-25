@@ -170,7 +170,7 @@ test('a failed image reply keeps the draft and sends both attachments on retry',
     parent.innerHTML = `<div class="comment-input-area">
       <textarea class="comment-input"></textarea>
       <div class="comment-input-tools">
-        <input type="file" accept="image/*" multiple hidden>
+        <input type="file" multiple hidden>
         <button class="attach" type="button">添付</button>
         <div class="comment-media-preview hidden"></div>
         <button class="comment-submit-btn" type="button">送信</button>
@@ -192,7 +192,8 @@ test('a failed image reply keeps the draft and sends both attachments on retry',
   const data = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j2ioAAAAASUVORK5CYII=', 'base64');
   const picker = page.locator('input[type="file"]');
   const image = (name: string) => ({ name, mimeType: 'image/png', buffer: data });
-  await picker.setInputFiles([image('一枚目'), image('削除.png'), image('三枚目.png')]);
+  const document = { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('retained attachment') };
+  await picker.setInputFiles([image('一枚目'), image('削除.png'), image('三枚目.png'), document]);
   await page.getByRole('button', { name: '削除 削除.png' }).click();
   await expect(page.locator('.comment-media-preview img')).toHaveCount(2);
   await page.locator('textarea').fill('ネストされた返信');
@@ -211,6 +212,7 @@ test('a failed image reply keeps the draft and sends both attachments on retry',
   expect(payload).toMatchObject({ postId: 'post-1', parentId: 'nested-parent', text: 'ネストされた返信', attachments: [
     { name: '一枚目', storagePath: expect.stringMatching(/^comment-media\/viewer\/post-1\/[^/]+\/attachment_.+\.png$/) },
     { name: '三枚目.png' },
+    { name: 'notes.txt', storagePath: expect.stringMatching(/^comment-media\/viewer\/post-1\/[^/]+\/attachment_.+\.txt$/) },
   ] });
 });
 

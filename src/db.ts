@@ -1389,6 +1389,24 @@ export async function resolveLegacyMediaURL(postId: string, source: string, comm
   return url;
 }
 
+export async function resolveCommentMediaURL(postId: string, source: string, commentId: string): Promise<string> {
+  if (isLegacyFirebaseMediaURL(source, 'comments')) return resolveLegacyMediaURL(postId, source, commentId);
+  if (!source.startsWith('/media/comment-media/')) return source;
+  const user = auth.currentUser;
+  const headers = new Headers({ 'Content-Type': 'application/json' });
+  if (user) headers.set('Authorization', `Bearer ${await user.getIdToken()}`);
+  const response = await fetch('/api/media/comment', {
+    method: 'POST', headers, cache: 'no-store',
+    body: JSON.stringify({ key: source.slice('/media/'.length) }),
+  });
+  if (!response.ok) throw new Error('comment_media_unavailable');
+  const { url } = await response.json() as { url?: string };
+  if (!url?.startsWith(source + '?ticket=') || auth.currentUser?.uid !== user?.uid) {
+    throw new Error('comment_media_unavailable');
+  }
+  return url;
+}
+
 export async function getPostsByIds(postIds: string[], _viewerId = '', _friendIds: string[] = [], _enforceVisibility = false): Promise<PostRecord[]> {
   const uniqueIds = [...new Set(postIds.filter(Boolean))];
   const batches = [];
@@ -1812,7 +1830,7 @@ export function prefetchPostMediaURL(postId: string, sourceURL: string, kind: Po
 
 export function prefetchPostVideoURL(postId: string, sourceURL: string, commentId?: string): Promise<string> {
   if (commentId) {
-    return isLegacyFirebaseMediaURL(sourceURL, 'comments') ? resolveLegacyMediaURL(postId, sourceURL, commentId) : Promise.resolve(sourceURL);
+    return resolveCommentMediaURL(postId, sourceURL, commentId);
   }
   return prefetchPostMediaURL(postId, sourceURL, 'video', 0);
 }

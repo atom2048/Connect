@@ -13,7 +13,7 @@ import {
   logout,
 } from '../auth.ts';
 import {
-  getUserProfile, getDisplayUserProfile, getDisplayUserProfilesByIds, prefetchPostVideoURL, prefetchPostMediaURL, resolveLegacyMediaURL, getPostViewerStates, enrichCommentRecords, updateUserProfile, createUserProfile,
+  getUserProfile, getDisplayUserProfile, getDisplayUserProfilesByIds, prefetchPostVideoURL, prefetchPostMediaURL, resolveCommentMediaURL, getPostViewerStates, enrichCommentRecords, updateUserProfile, createUserProfile,
   getFeedPosts, type ContentCursor, getUserPosts, getPostById, createPost, createPostThread, createQuotePost, createQuoteThread, getQuoteSource, toggleCommentRepost, updatePost, deletePost,
   toggleLike, hasLiked, getComments, getCommentsPage, addComment, deleteComment,
   searchUsers, getAllUsers,
@@ -2602,7 +2602,7 @@ async function openLikesModal(postId: string): Promise<void> {
 }
 export function setupPostEventListeners(container: HTMLElement | null): void {
   if (!container) return;
-  bindCommentMediaImages(container);
+  bindCommentMedia(container);
   bindPostMediaImageResolver();
   void setupAskAiButtons(container);
   container.querySelectorAll<AppDomElement>('.post-video, .post-video video, [data-no-open]').forEach(el => {
@@ -4147,19 +4147,43 @@ export function appendSavedComment(list: HTMLElement, comment: CommentViewModel,
   onReply(thread);
 }
 
-function bindCommentMediaImages(container: HTMLElement) {
+function bindCommentMedia(container: HTMLElement) {
   const viewer = getState('user');
-  container.querySelectorAll<HTMLImageElement | HTMLAudioElement | HTMLAnchorElement>('[data-comment-legacy-media]').forEach(media => {
+  container.querySelectorAll<HTMLButtonElement>('button[data-comment-file]').forEach(button => {
+    if (button.dataset.commentMediaBound === 'true') return;
+    button.dataset.commentMediaBound = 'true';
+    button.addEventListener('click', async () => {
+      const comment = button.closest<HTMLElement>('.comment');
+      const { commentId, commentPostId } = comment?.dataset || {};
+      const source = button.dataset.commentFile;
+      if (!source || !commentId || !commentPostId || button.disabled) return;
+      button.disabled = true;
+      try {
+        const url = await resolveCommentMediaURL(commentPostId, source, commentId);
+        if (!button.isConnected) return;
+        const download = document.createElement('a');
+        download.href = url;
+        download.download = button.dataset.fileName || 'attachment';
+        download.rel = 'noreferrer';
+        download.click();
+      } catch {
+        if (button.isConnected) showAppToast(t('ファイルを読み込めませんでした'), 'error');
+      } finally {
+        button.disabled = false;
+      }
+    });
+  });
+  container.querySelectorAll<HTMLImageElement>('img[data-comment-legacy-media]').forEach(media => {
     const comment = media.closest<HTMLElement>('.comment');
     const source = media.dataset.commentLegacyMedia;
     const id = comment?.dataset.commentId;
     const postId = comment?.dataset.commentPostId;
     if (!source || !id || !postId || media.dataset.commentMediaBound === 'true') return;
     media.dataset.commentMediaBound = 'true';
-    void resolveLegacyMediaURL(postId, source, id).then(url => {
+    void resolveCommentMediaURL(postId, source, id).then(url => {
       if (!media.isConnected) return;
-      media.setAttribute(media instanceof HTMLAnchorElement ? 'href' : 'src', url);
-    }).catch(() => { if (media instanceof HTMLImageElement) media.alt = t('画像を読み込めませんでした'); });
+      media.src = url;
+    }).catch(() => { media.alt = t('画像を読み込めませんでした'); });
   });
   container.querySelectorAll<HTMLImageElement>('img[data-comment-media]').forEach(image => {
     const url = image.dataset.commentMedia || '';
@@ -4189,7 +4213,7 @@ function bindCommentMediaImages(container: HTMLElement) {
 export function setupCommentLikeButtons(container: HTMLElement | null): void {
   if (!container) return;
   const viewer = getState('user');
-  bindCommentMediaImages(container);
+  bindCommentMedia(container);
   container.querySelectorAll<HTMLButtonElement>('[data-action="repost-comment"]').forEach(button => {
     button.addEventListener('click', () => {
       const { postId, commentId } = button.dataset;

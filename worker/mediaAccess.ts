@@ -4,7 +4,7 @@ const ticketVersion = 'v1';
 const maxTicketLifetimeSeconds = 10 * 60;
 
 function isMediaTicketKey(key: string): boolean {
-  return ['migration/', 'posts/', 'mapped-legacy/'].some(prefix => key.startsWith(prefix));
+  return ['migration/', 'posts/', 'mapped-legacy/', 'comment-media/'].some(prefix => key.startsWith(prefix));
 }
 
 export type MediaAccessGrant = {

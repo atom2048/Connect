@@ -131,12 +131,10 @@ export function bindCommentComposer(options: {
     writeDraft();
     let created: SavedComment;
     try {
-      prepared ??= await uploadComposerAttachments(files.map(entry => entry.file), async (file) => {
-        const mime = await sniffAttachmentMimeType(file);
-        const safeName = createPostMediaStoragePath(authorId, file, 'attachment').split('/').at(-1);
-        const path = mime.startsWith('image/')
-          ? `comment-media/${authorId}/${postId}/${id}/${safeName}`
-          : `comments/${authorId}/${id}_${safeName}`;
+      prepared ??= await uploadComposerAttachments(files.map(entry => entry.file), async (file, index) => {
+        await sniffAttachmentMimeType(file);
+        const safeName = createPostMediaStoragePath(authorId, file, 'attachment', String(index)).split('/').at(-1);
+        const path = `comment-media/${authorId}/${postId}/${id}/${safeName}`;
         return uploadAttachmentFile(file, path);
       });
       await writeMedia();
