@@ -99,30 +99,36 @@ export function bindThemeSwitch(button: HTMLButtonElement): () => void {
   }
 
   function onMotionPreferenceChange(): void {
-    if (reducedMotion.matches) finish();
+    if (reducedMotion.matches && frame) finish();
+  }
+
+  function onVisibilityChange(): void {
+    if (document.hidden && frame) finish();
   }
 
   const unsubscribe = onStateChange('theme', theme => {
     target = theme === 'dark' ? 1 : 0;
     button.setAttribute('aria-checked', String(target === 1));
     document.getElementById('settings-theme')?.setAttribute('aria-checked', String(target === 1));
-    if (reducedMotion.matches) {
+    if (reducedMotion.matches || document.hidden) {
       finish();
     } else if (progress === target) {
       stop();
-    } else if (!frame) {
+    } else {
       lastTime = performance.now();
-      frame = requestAnimationFrame(tick);
+      if (!frame) frame = requestAnimationFrame(tick);
     }
   });
 
   paint();
   button.addEventListener('click', toggleTheme);
   reducedMotion.addEventListener('change', onMotionPreferenceChange);
+  document.addEventListener('visibilitychange', onVisibilityChange);
   return () => {
     stop();
     unsubscribe();
     button.removeEventListener('click', toggleTheme);
     reducedMotion.removeEventListener('change', onMotionPreferenceChange);
+    document.removeEventListener('visibilitychange', onVisibilityChange);
   };
 }

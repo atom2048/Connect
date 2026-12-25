@@ -4,26 +4,34 @@ type StateKey = keyof AppState;
 type StateListener<K extends StateKey> = (value: AppState[K], oldValue: AppState[K]) => void;
 type ListenerMap = { [K in StateKey]?: Array<StateListener<K>> };
 
-function storedManualTheme(): AppState['theme'] | null {
+type Theme = AppState['theme'];
+const themeKey = 'connect-theme';
+const legacyThemeKey = 'theme';
+const systemThemeMedia = window.matchMedia?.('(prefers-color-scheme: dark)');
+
+function storedManualTheme(): Theme | null | undefined {
   try {
-    const stored = localStorage.getItem('connect-theme') || localStorage.getItem('theme');
-    return stored === 'dark' || stored === 'light' ? stored : null;
+    const stored = localStorage.getItem(themeKey);
+    if (stored === 'dark' || stored === 'light') return stored;
+    const legacy = localStorage.getItem(legacyThemeKey);
+    return legacy === 'dark' || legacy === 'light' ? legacy : null;
   } catch {
-    return null;
+    return undefined;
   }
 }
 
-function systemTheme(): AppState['theme'] {
-  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+function systemTheme(): Theme {
+  return systemThemeMedia?.matches ? 'dark' : 'light';
 }
 
-const initialTheme = storedManualTheme() || systemTheme();
+let manualTheme = storedManualTheme() ?? null;
+let themeWriteFailed = false;
 
 const state: AppState = {
   user: null,
   userProfile: null,
   currentPage: 'feed',
-  theme: initialTheme,
+  theme: manualTheme ?? systemTheme(),
   unreadNotifications: 0,
   loading: false,
 };
@@ -51,32 +59,55 @@ export function onStateChange<K extends StateKey>(key: K, callback: StateListene
 }
 
 export function toggleTheme(): void {
-  const newTheme: AppState['theme'] = state.theme === 'light' ? 'dark' : 'light';
-  applyTheme(newTheme);
-  setState('theme', newTheme);
+  manualTheme = state.theme === 'light' ? 'dark' : 'light';
+  updateTheme(manualTheme);
   try {
-    localStorage.setItem('connect-theme', newTheme);
-    localStorage.removeItem('theme');
+    localStorage.setItem(themeKey, manualTheme);
   } catch {
-    // Keep the current session usable when storage is blocked.
+    themeWriteFailed = true;
+    return;
   }
+  themeWriteFailed = false;
+  try { localStorage.removeItem(legacyThemeKey); } catch { /* The current key takes precedence. */ }
 }
 
-export function applyTheme(theme: AppState['theme'] = state.theme): void {
+function applyTheme(theme: Theme): void {
   document.documentElement.setAttribute('data-theme', theme);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#0f172a' : '#f8fafc');
+}
+
+function updateTheme(theme: Theme): void {
+  if (state.theme === theme) return;
+  applyTheme(theme);
+  setState('theme', theme);
+}
+
+function syncStoredTheme(): void {
+  const stored = storedManualTheme();
+  if (stored === undefined) return;
+  themeWriteFailed = false;
+  manualTheme = stored;
+  updateTheme(manualTheme ?? systemTheme());
 }
 
 applyTheme(state.theme);
 
-const systemThemeMedia = window.matchMedia?.('(prefers-color-scheme: dark)');
+window.addEventListener('storage', event => {
+  if (event.key !== null && event.key !== themeKey && event.key !== legacyThemeKey) return;
+  // Read the latest value in case another tab wrote again before this event arrived.
+  try { if (event.storageArea !== localStorage) return; } catch { return; }
+  syncStoredTheme();
+});
+
+window.addEventListener('pageshow', event => {
+  if (!event.persisted) return;
+  if (!themeWriteFailed) syncStoredTheme();
+  if (manualTheme === null) updateTheme(systemTheme());
+});
+
 if (systemThemeMedia) {
   const updateSystemTheme = () => {
-    if (storedManualTheme()) return;
-    const next = systemTheme();
-    if (state.theme !== next) {
-      applyTheme(next);
-      setState('theme', next);
-    }
+    if (manualTheme === null) updateTheme(systemTheme());
   };
   if (systemThemeMedia.addEventListener) systemThemeMedia.addEventListener('change', updateSystemTheme);
   else systemThemeMedia.addListener?.(updateSystemTheme);

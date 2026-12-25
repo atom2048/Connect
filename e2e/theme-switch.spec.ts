@@ -108,6 +108,17 @@ test('the real header renders the same SVG geometry at each checkpoint in both d
     await screenshot(`light-${String(percent).padStart(3, '0')}${percent === 0 ? '-restored' : ''}`);
   }
   expect(await playhead(page)).toBe('0%');
+
+  for (const fraction of [.05, .5, .95]) {
+    await button.evaluate(element => (element as HTMLButtonElement).click());
+    await step(fraction);
+    const atReversal = await playhead(page);
+    expect(parseFloat(atReversal)).toBeCloseTo(100 * fraction);
+    await button.evaluate(element => (element as HTMLButtonElement).click());
+    expect(await playhead(page)).toBe(atReversal);
+    await step(fraction + .001);
+    expect(await playhead(page)).toBe('0%');
+  }
 });
 
 test('rapid input, keyboard, reload and settings preserve the feed and video', async ({ page }, testInfo) => {
@@ -175,6 +186,82 @@ test('a system theme change keeps an open composer and its draft text intact', a
   await expect(control(page)).toHaveAttribute('aria-checked', 'true');
   await expect(draft).toBeVisible();
   await expect(draft).toHaveValue('入力中の投稿');
+});
+
+test('tabs converge through concurrent writes, navigation, and resetting the preference', async ({ page, context }) => {
+  await openFeed(page, true);
+  const peer = await context.newPage();
+  await openFeed(peer);
+  await control(page).click();
+  await expect(control(peer)).toHaveAttribute('aria-checked', 'true');
+  await expect(peer.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#0f172a');
+
+  await page.locator('#header a[href="#/settings"]').click();
+  const settings = page.locator('#settings-theme');
+  await expect(settings).toHaveAttribute('aria-checked', 'true');
+  await control(peer).click();
+  await expect(settings).toHaveAttribute('aria-checked', 'false');
+  await settings.click();
+  await page.goBack();
+  await expect(control(page)).toHaveAttribute('aria-checked', 'true');
+  await page.goForward();
+  await expect(settings).toHaveAttribute('aria-checked', 'true');
+
+  await peer.evaluate(() => localStorage.removeItem('connect-theme'));
+  await expect(settings).toHaveAttribute('aria-checked', 'false');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(control(page)).toHaveAttribute('aria-checked', 'true');
+});
+
+test('a failed write preserves the session choice when the OS theme changes', async ({ page }) => {
+  await page.addInitScript(() => {
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'connect-theme') throw new DOMException('Test storage limit', 'QuotaExceededError');
+      setItem.call(this, key, value);
+    };
+  });
+  await openFeed(page);
+  await control(page).click();
+  await expect(control(page)).toHaveAttribute('aria-checked', 'true');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.emulateMedia({ colorScheme: 'light' });
+  await expect.poll(() => playhead(page)).toBe('100%');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+});
+
+test('burst clicks, mid-flight motion preference and visibility changes finish cleanly', async ({ page }) => {
+  await openFeed(page);
+  const button = control(page);
+  for (const [interval, count] of [[50, 20], [100, 50]]) {
+    const states = await button.evaluate(async (element: HTMLButtonElement, options) => {
+      const observed = [];
+      for (let i = 0; i < options.count; i++) {
+        element.click();
+        observed.push(document.documentElement.dataset.theme);
+        await new Promise(resolve => setTimeout(resolve, options.interval));
+      }
+      return observed;
+    }, { interval, count });
+    expect(states).toEqual(Array.from({ length: count }, (_, i) => i % 2 ? 'light' : 'dark'));
+    await expect.poll(() => playhead(page)).toBe('0%');
+  }
+
+  await button.click();
+  await expect.poll(async () => parseFloat(await playhead(page))).toBeGreaterThan(0);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect.poll(() => playhead(page)).toBe('100%');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await button.click();
+  await expect.poll(async () => parseFloat(await playhead(page))).toBeLessThan(100);
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    Reflect.deleteProperty(document, 'hidden');
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  expect(await playhead(page)).toBe('0%');
+  await expect(button).toHaveAttribute('aria-checked', 'false');
 });
 
 test.describe('compact touch layouts with reduced motion', () => {

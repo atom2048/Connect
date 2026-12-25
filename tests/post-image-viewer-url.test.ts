@@ -4,10 +4,11 @@ import { toPost } from '../src/types/converters.ts';
 let renderPostCard: typeof import('../src/components.ts').renderPostCard;
 
 beforeAll(async () => {
-  vi.stubGlobal('window', { matchMedia: () => ({ matches: false }) });
+  vi.stubGlobal('window', { matchMedia: () => ({ matches: false }), addEventListener: () => undefined });
   vi.stubGlobal('localStorage', { getItem: () => null });
   vi.stubGlobal('document', {
     documentElement: { setAttribute: () => undefined },
+    querySelector: () => null,
     querySelectorAll: () => [],
     createElement: () => {
       const element: { innerHTML: string; textContent: string } = { innerHTML: '', textContent: '' };
