@@ -50,6 +50,8 @@ export type Viewer = {
   image?: string | null;
   /** Set only from a verified Firebase custom claim. BetterAuth sessions are never admins by default. */
   role?: 'admin' | 'user';
+  /** Firebase ID token `auth_time` (seconds). Present only for Firebase Bearer viewers; sensitive operations such as account deletion require it to be fresh (recent re-authentication). */
+  authTime?: number;
 };
 
 export type ProfileRow = {
