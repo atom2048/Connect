@@ -2,13 +2,13 @@ import { expect, test, type Page } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 
 const logo = fileURLToPath(new URL('../public/connect-icon-192.png', import.meta.url));
-const clip = fileURLToPath(new URL('./fixtures/theme-playback.webm', import.meta.url));
 const profile = { uid: 'theme-viewer', username: 'theme_viewer', displayName: 'Theme Viewer' };
 const morphDuration = 944;
 
 async function openFeed(page: Page, signedIn = false): Promise<void> {
+  const format = page.context().browser()?.browserType().name() === 'webkit' ? 'mp4' : 'webm';
+  const videoURL = `/e2e/fixtures/theme-playback.${format}`;
   await page.route('**/connect-icon-192.png', route => route.fulfill({ path: logo }));
-  await page.route('**/media/theme-playback.webm', route => route.fulfill({ path: clip, contentType: 'video/webm' }));
   await page.route('https://firestore.googleapis.com/**', route => route.fulfill({ status: 403 }));
   await page.route('**/api/profiles/*', route => route.fulfill({ json: { profile } }));
   await page.route('**/api/content', route => route.fulfill({ json: {
@@ -19,7 +19,7 @@ async function openFeed(page: Page, signedIn = false): Promise<void> {
       text: `Theme test post ${index}`,
       visibility: 'public',
       createdAt: { seconds: 1735689600 - index, nanoseconds: 0 },
-      ...(index === 0 && { videoURL: '/media/theme-playback.webm' }),
+      ...(index === 0 && { videoURL }),
     })),
   } }));
   if (signedIn) {
@@ -27,19 +27,7 @@ async function openFeed(page: Page, signedIn = false): Promise<void> {
     await page.route('**/src/auth.ts', async route => {
       const response = await route.fetch();
       const source = (await response.text()).replace('export function initAuthListener(', 'function originalAuthListener(');
-      await route.fulfill({ response, body: `${source}
-        export function initAuthListener(onUserChanged) {
-          const user = ${JSON.stringify(profile)};
-          const ready = Promise.resolve().then(() => {
-            setState('user', user);
-            setState('userProfile', user);
-            onUserChanged(user);
-            return user;
-          });
-          ready.unsubscribe = () => {};
-          return ready;
-        }
-      ` });
+      await route.fulfill({ response, body: `${source}\nexport { initAuthListener } from '/tests/browser/theme-auth-fixture.ts';\n` });
     });
   }
   await page.goto('/legacy/#/feed');
@@ -81,8 +69,9 @@ test('the real header renders the same SVG geometry at each checkpoint in both d
     (window as Window & { advanceThemeFrame(ms: number): void }).advanceThemeFrame(ms);
   }, fraction * morphDuration);
   const screenshot = async (name: string) => {
-    await page.locator('#header').screenshot({ path: testInfo.outputPath(`${name}.png`), animations: 'disabled' });
+    await page.screenshot({ clip: headerBounds!, path: testInfo.outputPath(`${name}.png`), animations: 'disabled' });
   };
+  const headerBounds = await page.locator('#header').boundingBox();
 
   await screenshot('light-000');
   await button.evaluate(element => (element as HTMLButtonElement).click());
@@ -109,15 +98,23 @@ test('the real header renders the same SVG geometry at each checkpoint in both d
   }
   expect(await playhead(page)).toBe('0%');
 
-  for (const fraction of [.05, .5, .95]) {
-    await button.evaluate(element => (element as HTMLButtonElement).click());
-    await step(fraction);
-    const atReversal = await playhead(page);
-    expect(parseFloat(atReversal)).toBeCloseTo(100 * fraction);
-    await button.evaluate(element => (element as HTMLButtonElement).click());
-    expect(await playhead(page)).toBe(atReversal);
-    await step(fraction + .001);
-    expect(await playhead(page)).toBe('0%');
+  const reversals = await button.evaluate((element: HTMLButtonElement, duration) => {
+    const { advanceThemeFrame } = window as Window & { advanceThemeFrame(ms: number): void };
+    const current = () => parseFloat(element.style.getPropertyValue('--theme-dark'));
+    return [.05, .5, .95].map(fraction => {
+      element.click();
+      advanceThemeFrame(fraction * duration);
+      const atReversal = current();
+      element.click();
+      const afterClick = current();
+      advanceThemeFrame((fraction + .001) * duration);
+      return { fraction, atReversal, afterClick, settled: current() };
+    });
+  }, morphDuration);
+  for (const result of reversals) {
+    expect(result.atReversal).toBeCloseTo(100 * result.fraction);
+    expect(result.afterClick).toBe(result.atReversal);
+    expect(result.settled).toBe(0);
   }
 });
 
@@ -129,20 +126,32 @@ test('rapid input, keyboard, reload and settings preserve the feed and video', a
   await expect(button).toHaveAccessibleName('ダークモード');
   const videoPost = page.locator('.post-card[data-post-id="theme-post-0"]');
   const video = videoPost.locator('video');
+  await page.evaluate(() => scrollTo(0, 120));
+  await video.evaluate(element => {
+    element.muted = true;
+    element.volume = 0.5;
+  });
+  await expect(videoPost.getByRole('button', { name: '動画を再生' })).toBeInViewport();
   await videoPost.getByRole('button', { name: '動画を再生' }).click();
-  await expect.poll(() => video.evaluate(element => !element.paused && element.currentTime > 0)).toBe(true);
+  await expect.poll(() => video.evaluate(element => ({
+    playing: !element.paused && element.currentTime > 0,
+    mediaError: element.error?.code ?? null,
+  }))).toEqual({ playing: true, mediaError: null });
   await video.evaluate(element => {
     element.addEventListener('pause', () => { element.dataset.playbackInterrupted = 'true'; }, { once: true });
   });
-  await page.evaluate(() => scrollTo(0, 120));
+  const player = await video.elementHandle();
   const scroll = await page.evaluate(() => scrollY);
   expect(scroll).toBeGreaterThan(0);
   const card = await videoPost.elementHandle();
   const feedRequests: string[] = [];
+  const mediaRequests: string[] = [];
   page.on('request', request => {
-    if (new URL(request.url()).pathname === '/api/content') feedRequests.push(request.url());
+    const path = new URL(request.url()).pathname;
+    if (path === '/api/content') feedRequests.push(path);
+    if (path.startsWith('/e2e/fixtures/theme-playback.')) mediaRequests.push(path);
   });
-  await page.locator('#header .header-logo').focus();
+  await page.locator('#header .header-logo').evaluate(element => (element as HTMLElement).focus({ preventScroll: true }));
   await page.keyboard.press('Tab');
   await expect(button).toBeFocused();
   await expect(button).toHaveCSS('outline-style', 'solid');
@@ -157,7 +166,15 @@ test('rapid input, keyboard, reload and settings preserve the feed and video', a
   await expect.poll(() => playhead(page)).toBe('100%');
   expect(await page.evaluate(() => scrollY)).toBe(scroll);
   expect(await card!.evaluate(element => element.isConnected)).toBe(true);
-  expect(await video.evaluate(element => !element.paused && !element.dataset.playbackInterrupted)).toBe(true);
+  expect(await player!.evaluate(element => ({
+    connected: element.isConnected,
+    playing: !element.paused && !element.dataset.playbackInterrupted,
+    muted: element.muted,
+    volume: element.volume,
+  }))).toEqual({ connected: true, playing: true, muted: true, volume: 0.5 });
+  const currentTime = await video.evaluate(element => element.currentTime);
+  await expect.poll(() => video.evaluate(element => element.currentTime)).not.toBe(currentTime);
+  expect(mediaRequests).toEqual([]);
   expect(feedRequests).toEqual([]);
   await page.locator('#header').screenshot({ path: testInfo.outputPath('header-desktop-dark.png'), animations: 'disabled' });
 
