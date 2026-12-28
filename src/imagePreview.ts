@@ -1,17 +1,32 @@
 export type ImagePreviewResult = { width: number; height: number; blob: Blob | null; encodeMs: number };
 
-let worker: Worker | null = null;
-let queue: Promise<unknown> = Promise.resolve();
+type PreviewLane = { worker: Worker | null; queue: Promise<unknown>; pending: number };
+
+const lanes: PreviewLane[] = [];
+
+function getPreviewLane(): PreviewLane {
+  const maxWorkers = navigator.hardwareConcurrency >= 4 ? 2 : 1;
+  const idle = lanes.find(lane => lane.pending === 0);
+  if (idle) return idle;
+  if (lanes.length < maxWorkers) {
+    const lane: PreviewLane = { worker: null, queue: Promise.resolve(), pending: 0 };
+    lanes.push(lane);
+    return lane;
+  }
+  return lanes.reduce((least, lane) => lane.pending < least.pending ? lane : least);
+}
 
 export async function prepareImageOffThread(file: File, maxDimension: number, quality: number): Promise<ImagePreviewResult | null> {
   if (typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined' || typeof createImageBitmap !== 'function') return null;
-  const result = queue.then(() => {
+  const lane = getPreviewLane();
+  lane.pending++;
+  const result = lane.queue.then(() => {
     try {
-      worker ??= new Worker(new URL('./imagePreview.worker.ts', import.meta.url), { type: 'module' });
+      lane.worker ??= new Worker(new URL('./imagePreview.worker.ts', import.meta.url), { type: 'module' });
     } catch {
       return null;
     }
-    const current = worker;
+    const current = lane.worker;
     return new Promise<ImagePreviewResult | null>(resolve => {
       const cleanup = () => {
         clearTimeout(timeout);
@@ -21,7 +36,7 @@ export async function prepareImageOffThread(file: File, maxDimension: number, qu
       const fail = () => {
         cleanup();
         current.terminate();
-        if (worker === current) worker = null;
+        lane.worker = null;
         resolve(null);
       };
       const receive = (event: MessageEvent<ImagePreviewResult | null>) => {
@@ -35,6 +50,7 @@ export async function prepareImageOffThread(file: File, maxDimension: number, qu
       catch { fail(); }
     });
   });
-  queue = result.catch((): null => null);
-  return result;
+  const completed = result.finally(() => { lane.pending--; });
+  lane.queue = completed.catch((): null => null);
+  return completed;
 }

@@ -249,3 +249,51 @@ test('draft edit, save and discard use distinct choices and discarded media is r
   await page.getByRole('button', { name: '破棄', exact: true }).click();
   await expect(page.locator('output')).toHaveText('discard:');
 });
+
+
+test('runs bounded WebP conversions in real workers and keeps each result with its source', async ({ page }) => {
+  await page.route('**/api/test/bootstrap', route => route.fulfill({ json: { profile: null, posts: [] } }));
+  await page.goto('/tests/browser/');
+  const results = await page.evaluate(async () => {
+    const { prepareImageOffThread } = await import('/src/imagePreview.ts');
+    Object.defineProperty(navigator, 'hardwareConcurrency', { value: 4 });
+    const files = await Promise.all([1200, 1800, 1500].map(async width => {
+      const canvas = new OffscreenCanvas(width, 900);
+      const drawing = canvas.getContext('2d')!;
+      for (let x = 0; x < width; x += 20) {
+        drawing.fillStyle = 'hsl(' + (x * 7 % 360) + ' 80% 45%)';
+        drawing.fillRect(x, 0, 20, 900);
+      }
+      return new File([await canvas.convertToBlob({ type: 'image/png' })], width + '.png', { type: 'image/png' });
+    }));
+    const workers = new Set<Worker>();
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (data) {
+      workers.add(this);
+      return post.call(this, data, []);
+    };
+    try {
+      const prepare = (file: File) => prepareImageOffThread(file, 800, 0.76);
+      const sequentialStart = performance.now();
+      for (const file of files) await prepare(file);
+      const sequentialMs = Math.round(performance.now() - sequentialStart);
+      const sequentialWorkerCount = workers.size;
+      workers.clear();
+      const parallelStart = performance.now();
+      const converted = await Promise.all(files.map(prepare));
+      return {
+        sequentialWorkerCount,
+        parallelWorkerCount: workers.size,
+        sequentialMs,
+        parallelMs: Math.round(performance.now() - parallelStart),
+        images: converted.map(result => result && [result.width, result.height, result.blob?.type]),
+      };
+    } finally {
+      Worker.prototype.postMessage = post;
+    }
+  });
+  console.log(JSON.stringify({ previewSequentialMs: results.sequentialMs, previewParallelMs: results.parallelMs }));
+  expect(results.sequentialWorkerCount).toBe(1);
+  expect(results.parallelWorkerCount).toBe(2);
+  expect(results.images).toEqual([[1200, 900, 'image/webp'], [1800, 900, 'image/webp'], [1500, 900, 'image/webp']]);
+});

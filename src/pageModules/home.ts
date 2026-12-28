@@ -3194,16 +3194,6 @@ async function openQuoteRepostModal(postId: string, commentId = ''): Promise<voi
   textarea?.addEventListener('paste', handleQuotePaste);
 
   let original: FeedPostViewModel | null = null;
-  try {
-    original = await getQuoteSource(postId, commentId);
-    if (!original) throw new Error(t('引用元の投稿を表示できません'));
-    original.author = await getDisplayUserProfile(original.userId || '').catch((_error: unknown): null => null);
-    const preview = getEl('quote-repost-preview');
-    if (preview) preview.innerHTML = renderPostCard(toRenderPost(original), toRenderProfile(original.author), false, false);
-  } catch (e) {
-    const preview = getEl('quote-repost-preview');
-    if (preview) preview.innerHTML = '<div class="form-error">' + escapeHtml(e.message || getFirebaseErrorMessage(e)) + '</div>';
-  }
   getEl('quote-repost-submit')?.addEventListener('click', async (e) => {
     const btn = e.currentTarget;
     if (!(btn instanceof HTMLButtonElement)) return;
@@ -3268,6 +3258,15 @@ async function openQuoteRepostModal(postId: string, commentId = ''): Promise<voi
       removePreview();
       quoteSubmitting = false;
     }
+  });
+  const preview = getEl('quote-repost-preview');
+  void getQuoteSource(postId, commentId).then(async resolved => {
+    if (!resolved) throw new Error(t('引用元の投稿を表示できません'));
+    original = resolved;
+    resolved.author = await getDisplayUserProfile(resolved.userId || '').catch((_error: unknown): null => null);
+    if (preview?.isConnected) preview.innerHTML = renderPostCard(toRenderPost(resolved), toRenderProfile(resolved.author), false, false);
+  }).catch(error => {
+    if (preview?.isConnected) preview.innerHTML = '<div class="form-error">' + escapeHtml(error.message || getFirebaseErrorMessage(error)) + '</div>';
   });
   setTimeout(() => textarea?.focus(), 50);
 }
