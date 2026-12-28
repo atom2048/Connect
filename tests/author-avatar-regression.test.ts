@@ -22,10 +22,11 @@ function makeComposerAvatarNode(): TestAvatarNode {
 }
 
 beforeAll(async () => {
-  vi.stubGlobal('window', { matchMedia: () => ({ matches: false }) });
+  vi.stubGlobal('window', { matchMedia: () => ({ matches: false }), addEventListener: () => undefined });
   vi.stubGlobal('localStorage', { getItem: () => null });
   vi.stubGlobal('document', {
     documentElement: { setAttribute: () => undefined },
+    querySelector: () => null,
     querySelectorAll: () => composerAvatarNodes as unknown as NodeListOf<Element>,
     createElement: () => {
       const element: { innerHTML: string; textContent: string } = { innerHTML: '', textContent: '' };
