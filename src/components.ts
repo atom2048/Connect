@@ -487,7 +487,7 @@ export function renderComment(comment: RenderComment, author: Partial<UserProfil
         <div class="comment-text">${text}</div>
         ${attachmentHtml}
         <div class="comment-actions">
-          <button class="${likeBtnClass}" data-action="like-comment" data-comment-id="${comment.id || ''}">
+          <button type="button" class="${likeBtnClass}" data-action="like-comment" data-comment-id="${escapeHtml(comment.id || '')}" aria-pressed="${Boolean(liked)}" aria-label="${t('いいね')}">
             <span class="comment-like-icon">♥</span>
             ${likeCount > 0 ? `<span class="comment-like-count">${likeCount}</span>` : ''}
           </button>

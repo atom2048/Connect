@@ -509,9 +509,7 @@ function applyPostLikeState(postId: string, liked: boolean, likesCount: number, 
       btn.disabled = syncing;
       btn.setAttribute('aria-pressed', liked ? 'true' : 'false');
       btn.setAttribute('aria-busy', syncing ? 'true' : 'false');
-      btn.setAttribute('aria-label', syncing
-        ? `${liked ? t('いいね済み') : t('いいね')} · ${t('同期中')}`
-        : liked ? t('いいね済み') : t('いいね'));
+      btn.setAttribute('aria-label', liked ? t('いいね済み') : t('いいね'));
       const icon = btn.querySelector<AppDomElement>('.action-icon');
       const label = btn.querySelector<AppDomElement>('.action-label');
       if (icon) icon.textContent = liked ? '❤️' : '🤍';
@@ -3066,7 +3064,7 @@ async function openQuoteRepostModal(postId: string, commentId = ''): Promise<voi
   let quoteSubmitting = false;
   const close = async (ask = false) => {
     if (ask && quoteSubmitting) return;
-    if (ask && hasQuoteDraftContent()) {
+    if (ask && (hasQuoteDraftContent() || quoteDraftId)) {
       const decision = await chooseDraftAction();
       if (decision === 'continue') return;
       if (decision === 'save') {
@@ -3079,6 +3077,9 @@ async function openQuoteRepostModal(postId: string, commentId = ''): Promise<voi
           }
         }
         showAppToast(t('下書きを保存しました'), 'success');
+      } else if (quoteDraftId) {
+        deletePostDraft(currentUser.uid, quoteDraftId);
+        quoteDraftId = '';
       }
     }
     closeModalById(modalId);
@@ -4209,6 +4210,8 @@ function bindCommentMedia(container: HTMLElement) {
   });
 }
 
+const pendingCommentLikes = new Set<string>();
+
 export function setupCommentLikeButtons(container: HTMLElement | null): void {
   if (!container) return;
   const viewer = getState('user');
@@ -4232,38 +4235,41 @@ export function setupCommentLikeButtons(container: HTMLElement | null): void {
       });
     });
   });
-  container.querySelectorAll<AppDomElement>('[data-action="like-comment"]').forEach(btn => {
-    btn.addEventListener('click', async () => {
+  container.querySelectorAll<HTMLButtonElement>('[data-action="like-comment"]').forEach(button => {
+    button.addEventListener('click', async () => {
       const currentUser = getState('user');
-      if (!currentUser) return;
-      const commentId = btn.dataset.commentId;
-      if (!commentId) return;
-      const btnEl = btn;
-      btnEl.disabled = true;
+      const commentId = button.dataset.commentId;
+      if (!currentUser || !commentId) return;
+      const operation = `${currentUser.uid}:${commentId}`;
+      if (pendingCommentLikes.has(operation)) return;
+      const wasLiked = button.classList.contains('liked');
+      const previousCount = Number(button.querySelector('.comment-like-count')?.textContent) || 0;
+      const apply = (liked: boolean, likesCount: number): void => {
+        if (getState('user')?.uid !== currentUser.uid) return;
+        for (const target of document.querySelectorAll<HTMLButtonElement>('[data-action="like-comment"]')) {
+          if (target.dataset.commentId !== commentId) continue;
+          target.classList.toggle('liked', liked);
+          target.setAttribute('aria-pressed', String(liked));
+          let count = target.querySelector('.comment-like-count');
+          if (likesCount <= 0) { count?.remove(); continue; }
+          if (!count) {
+            count = document.createElement('span');
+            count.className = 'comment-like-count';
+            target.appendChild(count);
+          }
+          count.textContent = String(likesCount);
+        }
+      };
+      pendingCommentLikes.add(operation);
+      apply(!wasLiked, Math.max(0, previousCount + (wasLiked ? -1 : 1)));
       try {
         const result = await toggleCommentLike(commentId, currentUser.uid);
-        btnEl.classList.toggle('liked', result.liked);
-        const icon = btnEl.querySelector<AppDomElement>('.comment-like-icon');
-        if (icon) icon.textContent = '♥';
-        let countEl = btnEl.querySelector<AppDomElement>('.comment-like-count');
-        let count = countEl ? parseInt(countEl.textContent) || 0 : 0;
-        count = result.liked ? count + 1 : Math.max(0, count - 1);
-        if (count > 0) {
-          if (countEl) {
-            countEl.textContent = String(count);
-          } else {
-            const span = document.createElement('span');
-            span.className = 'comment-like-count';
-            span.textContent = String(count);
-            btnEl.appendChild(span);
-          }
-        } else if (countEl) {
-          countEl.remove();
-        }
+        apply(result.liked, result.likesCount);
       } catch (error) {
-        alert(t('いいねに失敗しました') + ': ' + getFirebaseErrorMessage(error));
+        apply(wasLiked, previousCount);
+        showAppToast(t('いいねに失敗しました') + ': ' + getFirebaseErrorMessage(error), 'error');
       } finally {
-        btnEl.disabled = false;
+        pendingCommentLikes.delete(operation);
       }
     });
   });
@@ -4531,7 +4537,13 @@ export function openImageViewer(images: Array<string | ImageViewerItem>, startIn
 // ============================================================
 // コメントモーダル
 // ============================================================
+let commentModalRequest = 0;
+let closeActiveCommentModal: (() => void) | undefined;
+
 async function openCommentModal(postId: string, postData: FeedPostViewModel | null = null): Promise<void> {
+  const request = ++commentModalRequest;
+  const route = window.location.hash;
+  closeActiveCommentModal?.();
   getEl('modal-overlay')?.remove();
   let post = postData || feedState.posts.find(p => p.id === postId);
   if (!post) {
@@ -4545,18 +4557,21 @@ async function openCommentModal(postId: string, postData: FeedPostViewModel | nu
       return;
     }
   }
-  if (!post) return;
+  if (!post || request !== commentModalRequest || window.location.hash !== route) return;
 
   const currentUser = getState('user');
-  const firstCommentsPage = await getCommentsPage(postId, 30);
-  let loadedComments = [...firstCommentsPage.comments];
-  let commentsCursor = firstCommentsPage.cursor;
-  let hasMoreComments = firstCommentsPage.hasMore;
+  let loadedComments: Awaited<ReturnType<typeof getCommentsPage>>['comments'] = [];
+  let commentsCursor: Awaited<ReturnType<typeof getCommentsPage>>['cursor'] = null;
+  let hasMoreComments = false;
+  let commentsRevision = 0;
 
   const renderLoadedComments = async (): Promise<void> => {
-    const list = getEl('comments-list');
-    const loadMore = getEl('comments-load-more') as HTMLButtonElement | null;
+    const revision = commentsRevision;
     const enriched = await enrichComments(loadedComments, currentUser?.uid);
+    if (!overlay.isConnected || getState('user')?.uid !== currentUser?.uid) return;
+    if (revision !== commentsRevision) return renderLoadedComments();
+    const list = overlay.querySelector<HTMLElement>('#comments-list')!;
+    const loadMore = overlay.querySelector<HTMLButtonElement>('#comments-load-more');
     list.innerHTML = enriched.length === 0
       ? renderEmptyState(t('まだコメントがありません'), '💬')
       : renderCommentThread(enriched);
@@ -4595,11 +4610,6 @@ async function openCommentModal(postId: string, postData: FeedPostViewModel | nu
     });
   };
 
-  const initialEnriched = await enrichComments(loadedComments, currentUser?.uid);
-  const commentsHtml = initialEnriched.length === 0
-    ? renderEmptyState(t('まだコメントがありません'), '💬')
-    : renderCommentThread(initialEnriched);
-
   const modalContent = `
     <div class="comment-modal-scroll">
     <div class="comment-modal-post">
@@ -4609,10 +4619,8 @@ async function openCommentModal(postId: string, postData: FeedPostViewModel | nu
       </div>
       <div class="comment-modal-post-text">${renderExpandablePostText(post.text || '', { expanded: true, postId })}</div>
     </div>
-    <div class="comments-list" id="comments-list">
-      ${commentsHtml}
-    </div>
-    <button type="button" class="btn btn-secondary btn-sm comments-load-more ${hasMoreComments ? '' : 'hidden'}" id="comments-load-more">${t('さらにコメントを読み込む')}</button>
+    <div class="comments-list" id="comments-list"></div>
+    <button type="button" class="btn btn-secondary btn-sm comments-load-more hidden" id="comments-load-more">${t('さらにコメントを読み込む')}</button>
     </div>
     <div class="comment-input-area">
       <div class="replying-to hidden" id="replying-to">
@@ -4648,11 +4656,15 @@ async function openCommentModal(postId: string, postData: FeedPostViewModel | nu
   const closeModal = () => {
     viewport?.removeEventListener('resize', resize);
     viewport?.removeEventListener('scroll', resize);
+    window.removeEventListener('hashchange', closeModal);
     clearCommentComposer?.();
+    if (closeActiveCommentModal === closeModal) closeActiveCommentModal = undefined;
     if (overlay && document.body.contains(overlay)) overlay.remove();
     document.body.classList.remove('comment-modal-open');
   };
 
+  closeActiveCommentModal = closeModal;
+  window.addEventListener('hashchange', closeModal);
   closeBtn.addEventListener('click', closeModal);
   overlay.addEventListener('click', (e) => {
     if (e.target === overlay) closeModal();
@@ -4675,8 +4687,10 @@ async function openCommentModal(postId: string, postData: FeedPostViewModel | nu
     },
     onSaved: (comment) => {
       if (!overlay.isConnected) return;
-      loadedComments = [...loadedComments, comment];
       getEl('cancel-reply')?.click();
+      if (loadedComments.some(item => item.id === comment.id)) return;
+      loadedComments = [...loadedComments, comment];
+      commentsRevision++;
       appendSavedComment(getEl('comments-list'), comment, async () => { closeModal(); await openCommentModal(postId); }, bindCommentReplyButtons);
     },
     onError: message => showAppToast(message, 'error'),
@@ -4690,7 +4704,9 @@ async function openCommentModal(postId: string, postData: FeedPostViewModel | nu
       const nextPage = await getCommentsPage(postId, 30, commentsCursor);
       const existingCommentIds = new Set(loadedComments.map(comment => comment.id));
       const uniqueComments = nextPage.comments.filter(comment => !existingCommentIds.has(comment.id));
+      if (!overlay.isConnected) return;
       loadedComments = [...loadedComments, ...uniqueComments];
+      commentsRevision++;
       commentsCursor = nextPage.cursor;
       hasMoreComments = nextPage.hasMore;
       await renderLoadedComments();
@@ -4701,8 +4717,6 @@ async function openCommentModal(postId: string, postData: FeedPostViewModel | nu
     }
   });
 
-  bindCommentReplyButtons(getEl('comments-list'));
-
   getEl('cancel-reply')?.addEventListener('click', () => {
     replyToCommentId = null;
     const commentInput = getEl('comment-input');
@@ -4711,15 +4725,25 @@ async function openCommentModal(postId: string, postData: FeedPostViewModel | nu
     getEl('replying-to')?.classList.add('hidden');
   });
 
-  setupCommentLikeButtons(getEl('comments-list'));
-  setupCommentEditButtons(getEl('comments-list'), (commentId, text) => {
-    const comment = loadedComments.find(item => item.id === commentId);
-    if (comment) comment.text = text;
-  });
-  setupCommentDeleteButtons(getEl('comments-list'), async () => {
-    closeModal();
-    await openCommentModal(postId);
-  });
+  const loadFirstPage = async (): Promise<void> => {
+    if (!overlay.isConnected || getState('user')?.uid !== currentUser?.uid) return;
+    try {
+      const firstPage = await getCommentsPage(postId, 30);
+      if (!overlay.isConnected || getState('user')?.uid !== currentUser?.uid) return;
+      const savedIds = new Set(firstPage.comments.map(comment => comment.id));
+      loadedComments = [...firstPage.comments, ...loadedComments.filter(comment => !savedIds.has(comment.id))];
+      commentsRevision++;
+      commentsCursor = firstPage.cursor;
+      hasMoreComments = firstPage.hasMore;
+      await renderLoadedComments();
+    } catch (error) {
+      if (overlay.isConnected) showAppToast(getFirebaseErrorMessage(error), 'error', {
+        label: t('再試行'),
+        onClick: () => { void loadFirstPage(); },
+      });
+    }
+  };
+  void loadFirstPage();
 }
 
 // ============================================================

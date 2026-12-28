@@ -108,11 +108,17 @@ service cloud.firestore {
         && request.resource.data.mentions is list;
     }
 
-    function isCommentLikeMetricUpdate() {
-      return isAuth()
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likesCount'])
-        && request.resource.data.likesCount is int
-        && request.resource.data.likesCount >= 0;
+    function isCommentLikeMetricUpdate(commentId) {
+      let likeId = 'comment_' + commentId + '_' + request.auth.uid;
+      let likePath = /databases/$(database)/documents/likes/$(likeId);
+      let storedCount = resource.data.get('likesCount', 0);
+      let previousCount = storedCount is number && storedCount >= 0 ? storedCount : 0;
+      let nextCount = request.resource.data.likesCount;
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likesCount'])
+        && nextCount is int && nextCount >= 0
+        && ((!exists(likePath) && existsAfter(likePath) && nextCount == previousCount + 1)
+          || (exists(likePath) && !existsAfter(likePath)
+            && nextCount == (previousCount > 0 ? previousCount - 1 : 0)));
     }
 
     // New post writes use the same 1000-code-point product limit as the
@@ -267,7 +273,7 @@ service cloud.firestore {
       allow create: if validNewComment()
         && (request.resource.data.get('attachments', []).size() == 0
           || !exists(/databases/$(database)/documents/users/$(request.auth.uid)/retiredCommentMedia/$(commentId)));
-      allow update: if mayReadCommentsOn(resource.data.postId) && (isCommentContentUpdate() || isCommentLikeMetricUpdate());
+      allow update: if mayReadCommentsOn(resource.data.postId) && (isCommentContentUpdate() || (isAuth() && isCommentLikeMetricUpdate(commentId)));
       allow delete: if isFieldOwner('userId');
     }
 
@@ -290,15 +296,19 @@ service cloud.firestore {
     match /likes/{likeId} {
       allow read: if true;
       allow create: if isAuth()
+        && request.resource.data.userId == request.auth.uid
         && (
           (request.resource.data.get('type', '') == 'comment'
-            && request.resource.data.userId == request.auth.uid
             && request.resource.data.commentId is string
             && likeId == 'comment_' + request.resource.data.commentId + '_' + request.auth.uid
             && request.resource.data.eventId == likeId
-            && request.resource.data.keys().hasOnly(['type', 'commentId', 'userId', 'eventId', 'createdAt']))
+            && request.resource.data.keys().hasOnly(['type', 'commentId', 'userId', 'eventId', 'createdAt'])
+            && mayReadCommentsOn(get(/databases/$(database)/documents/comments/$(request.resource.data.commentId)).data.postId))
           || (request.resource.data.get('type', '') != 'comment'
-            && !('commentId' in request.resource.data))
+            && !('commentId' in request.resource.data)
+            && request.resource.data.postId is string
+            && likeId == request.resource.data.postId + '_' + request.auth.uid
+            && mayReadCommentsOn(request.resource.data.postId))
         );
       allow delete: if isFieldOwner('userId');
       allow update: if false;

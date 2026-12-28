@@ -105,10 +105,37 @@ try {
   await setDoc(doc(owner.db, 'posts', 'friends-post'), { userId: owner.uid, text: 'friends', visibility: 'friends', createdAt: serverTimestamp() });
   await save(replyAuthor, 'friends-post', null, 'accepted friend');
   const root = await save(owner, 'public-post', null, 'text only');
+  const reactedComment = doc(replyAuthor.db, 'comments', root);
+  const commentLikeId = 'comment_' + root + '_' + replyAuthor.uid;
+  const commentLike = doc(replyAuthor.db, 'likes', commentLikeId);
+  await assert.rejects(setDoc(commentLike, { postId: 'public-post', userId: replyAuthor.uid }), { code: 'permission-denied' });
+  await assert.rejects(setDoc(doc(replyAuthor.db, 'likes', 'public-post_' + owner.uid), {
+    postId: 'public-post', userId: owner.uid, createdAt: serverTimestamp(),
+  }), { code: 'permission-denied' });
+  const ownPostLike = doc(replyAuthor.db, 'likes', 'public-post_' + replyAuthor.uid);
+  await setDoc(ownPostLike, { postId: 'public-post', userId: replyAuthor.uid, createdAt: serverTimestamp() });
+  await deleteDoc(ownPostLike);
+  await assert.rejects(updateDoc(reactedComment, { likesCount: 99 }), { code: 'permission-denied' });
+  const like = writeBatch(replyAuthor.db);
+  like.set(commentLike, {
+    type: 'comment', commentId: root, userId: replyAuthor.uid, eventId: commentLikeId, createdAt: serverTimestamp(),
+  });
+  like.update(reactedComment, { likesCount: 1 });
+  await like.commit();
+  await assert.rejects(updateDoc(reactedComment, { likesCount: 2 }), { code: 'permission-denied' });
+  const unlike = writeBatch(replyAuthor.db);
+  unlike.delete(commentLike);
+  unlike.update(reactedComment, { likesCount: 0 });
+  await unlike.commit();
+  assert.equal((await getDoc(reactedComment)).data().likesCount, 0);
   await assert.rejects(getDoc(doc(replyAuthor.db, 'posts', 'private-post')), { code: 'permission-denied' });
   await assert.rejects(getDocs(collection(replyAuthor.db, 'posts')), { code: 'permission-denied' });
   assert.equal((await getDoc(doc(replyAuthor.db, 'posts', 'friends-post'))).exists(), true);
   const privateComment = await save(owner, 'private-post', null, 'owner only');
+  const privateLikeId = 'comment_' + privateComment + '_' + replyAuthor.uid;
+  await assert.rejects(setDoc(doc(replyAuthor.db, 'likes', privateLikeId), {
+    type: 'comment', commentId: privateComment, userId: replyAuthor.uid, eventId: privateLikeId, createdAt: serverTimestamp(),
+  }), { code: 'permission-denied' });
   await assert.rejects(getDoc(doc(replyAuthor.db, 'comments', privateComment)), { code: 'permission-denied' });
   await assert.rejects(getDocs(query(collection(replyAuthor.db, 'comments'), where('postId', '==', 'private-post'))), { code: 'permission-denied' });
   assert.ok((await getDocs(query(collection(replyAuthor.db, 'comments'), where('postId', '==', 'public-post')))).size >= 1);

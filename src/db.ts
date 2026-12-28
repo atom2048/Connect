@@ -590,12 +590,14 @@ export async function enrichCommentRecords<T extends { id?: string; userId?: str
     .filter(comment => typeof comment.likesCount !== 'number')
     .map(comment => stringValue(comment.id))
     .filter(Boolean);
-  const states = await getCommentViewerStates(ids, currentUserId, countFallbackIds).catch((): CommentViewerState => ({ liked: new Set<string>(), likeCounts: new Map<string, number>() }));
   // Comment documents may contain an author snapshot from creation time. It
   // is only a fallback for deleted/unavailable users; current profile data is
   // always resolved by the immutable user ID at display time.
   const authorIds = [...new Set(comments.map(comment => stringValue(comment.userId)).filter(Boolean))];
-  const profiles = await getDisplayUserProfilesByIds(authorIds);
+  const [states, profiles] = await Promise.all([
+    getCommentViewerStates(ids, currentUserId, countFallbackIds).catch((): CommentViewerState => ({ liked: new Set<string>(), likeCounts: new Map<string, number>() })),
+    getDisplayUserProfilesByIds(authorIds),
+  ]);
   const enriched = comments.map((comment) => {
     const id = stringValue(comment.id);
     // The comment snapshot is legacy data and is never a display fallback.
@@ -2137,26 +2139,24 @@ export async function getUserComments(uid: string): Promise<Record<string, Comme
   return byPost;
 }
 
-export async function toggleCommentLike(commentId: string, userId: string): Promise<{ liked: boolean }> {
+export async function toggleCommentLike(commentId: string, userId: string): Promise<{ liked: boolean; likesCount: number }> {
   if (!commentId || !userId || auth.currentUser?.uid !== userId) throw new Error('ログインが必要です');
   const likeId = `comment_${commentId}_${userId}`;
   const likeRef = doc(db, 'likes', likeId);
   const commentRef = doc(db, 'comments', commentId);
-  const liked = await runTransaction(db, async transaction => {
+  const result = await runTransaction(db, async transaction => {
     const [likeSnap, commentSnap] = await Promise.all([transaction.get(likeRef), transaction.get(commentRef)]);
     if (!commentSnap.exists()) throw new Error('コメントが見つかりません');
+    const liked = !likeSnap.exists();
     const currentCount = Math.max(0, Number(commentSnap.data().likesCount) || 0);
-    if (likeSnap.exists()) {
-      transaction.delete(likeRef);
-      transaction.update(commentRef, { likesCount: Math.max(0, currentCount - 1) });
-      return false;
-    }
-    transaction.set(likeRef, { type: 'comment', commentId, userId, eventId: likeId, createdAt: serverTimestamp() });
-    transaction.update(commentRef, { likesCount: currentCount + 1 });
-    return true;
+    const likesCount = Math.max(0, currentCount + (liked ? 1 : -1));
+    if (liked) transaction.set(likeRef, { type: 'comment', commentId, userId, eventId: likeId, createdAt: serverTimestamp() });
+    else transaction.delete(likeRef);
+    transaction.update(commentRef, { likesCount });
+    return { liked, likesCount };
   });
-  _viewerStateCache.set(`comment-like:${likeId}`, liked);
-  return { liked };
+  _viewerStateCache.set(`comment-like:${likeId}`, result.liked);
+  return result;
 }
 export async function hasCommentLiked(commentId: string, userId: string): Promise<boolean> {
   if (!userId) return false;
