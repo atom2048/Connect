@@ -425,7 +425,57 @@ export async function renderProfilePage(params: ProfilePageParams = {}): Promise
     </div>
   `;
 
+  const addBtn = getElementById<HTMLButtonElement>('btn-add-friend');
+  if (addBtn) {
+    addBtn.addEventListener('click', async () => {
+      if (addBtn.disabled) return;
+      addBtn.disabled = true;
+      try {
+        await sendFriendRequest(currentUser.uid, targetUid);
+        addBtn.textContent = t('リクエスト送信済み');
+      } catch (error) {
+        addBtn.disabled = false;
+        showAppToast(getFirebaseErrorMessage(error), 'error');
+      }
+    });
+  }
+
+  const acceptBtn = getElementById<HTMLButtonElement>('btn-accept-friend');
+  if (acceptBtn) {
+    acceptBtn.addEventListener('click', async () => {
+      try {
+        await acceptFriendRequest(currentUser.uid, targetUid);
+        acceptBtn.textContent = t('友達になりました！');
+        acceptBtn.disabled = true;
+      } catch (e) {
+        console.error('accept error:', e);
+      }
+    });
+  }
+
+  const removeBtn = getElementById<HTMLButtonElement>('btn-remove-friend');
+  if (removeBtn) {
+    removeBtn.addEventListener('click', async () => {
+      if (!await confirmAppAction(t('友達を解除しますか？'))) return;
+      await removeFriend(currentUser.uid, targetUid);
+      removeBtn.textContent = t('解除しました');
+      removeBtn.disabled = true;
+    });
+  }
+
+  const editBtn = getElementById<HTMLButtonElement>('btn-edit-profile');
+  if (editBtn) {
+    editBtn.addEventListener('click', () => {
+      openEditProfileModal(profile);
+    });
+  }
+
+  document.getElementById('btn-profile-story')?.addEventListener('click', () => {
+    openStoryViewer(targetUid, profileStoryGroup ? [profileStoryGroup] : null);
+  });
+
   await loadProfilePosts(targetUid);
+  if (window.location.hash !== routeHash) return;
   setupProfileAskAiAndSearch(targetUid, profile.username || targetUid);
   if (isOwnProfile) {
 
@@ -465,48 +515,6 @@ export async function renderProfilePage(params: ProfilePageParams = {}): Promise
     });
   });
 
-  const addBtn = getElementById<HTMLButtonElement>('btn-add-friend');
-  if (addBtn) {
-    addBtn.addEventListener('click', async () => {
-      await sendFriendRequest(currentUser.uid, targetUid);
-      addBtn.textContent = t('リクエスト送信済み');
-      addBtn.disabled = true;
-    });
-  }
-
-  const acceptBtn = getElementById<HTMLButtonElement>('btn-accept-friend');
-  if (acceptBtn) {
-    acceptBtn.addEventListener('click', async () => {
-      try {
-        await acceptFriendRequest(currentUser.uid, targetUid);
-        acceptBtn.textContent = t('友達になりました！');
-        acceptBtn.disabled = true;
-      } catch (e) {
-        console.error('accept error:', e);
-      }
-    });
-  }
-
-  const removeBtn = getElementById<HTMLButtonElement>('btn-remove-friend');
-  if (removeBtn) {
-    removeBtn.addEventListener('click', async () => {
-      if (!await confirmAppAction(t('友達を解除しますか？'))) return;
-      await removeFriend(currentUser.uid, targetUid);
-      removeBtn.textContent = t('解除しました');
-      removeBtn.disabled = true;
-    });
-  }
-
-  const editBtn = getElementById<HTMLButtonElement>('btn-edit-profile');
-  if (editBtn) {
-    editBtn.addEventListener('click', () => {
-      openEditProfileModal(profile);
-    });
-  }
-
-  document.getElementById('btn-profile-story')?.addEventListener('click', () => {
-    openStoryViewer(targetUid, profileStoryGroup ? [profileStoryGroup] : null);
-  });
 
 }
 
