@@ -25,7 +25,7 @@ import {
   markNotificationRead, markAllNotificationsRead,
   getTrendingPosts,
   votePoll, uploadAttachmentFile,
-  toggleRepost, getRepostedPostIds, getUserComments, getUserPostCount,
+  toggleRepost, getRepostedPostIds, getUserComments,
   toggleCommentLike,
   getFollowers, getFollowing, areMutualFriends,
   createStory, deleteStory, getHomeStoryGroups, getUserStoryGroup, markStoryViewed, reactToStory, voteStoryPoll, STORY_REACTIONS,
@@ -339,20 +339,21 @@ export async function renderProfilePage(params: ProfilePageParams = {}): Promise
   const photoURL = resolveAvatarURL(profile);
   const coverURL = profile.coverURL || profile.coverPhotoPreviewURL || profile.coverImage || '';
   const color = profile.avatarColor || '#6366f1';
-  const [friendsCount, postCount] = await Promise.all([getUserFriendCount(targetUid), getUserPostCount(targetUid)]);
+  const [friendsCount, storyGroup, friendshipStatus] = await Promise.all([
+    getUserFriendCount(targetUid),
+    currentUser ? getUserStoryGroup(targetUid, currentUser.uid).catch((): null => null) : null,
+    !isOwnProfile && currentUser?.uid ? getFriendshipStatus(currentUser.uid, targetUid) : 'none',
+  ]);
   if (window.location.hash !== routeHash) return;
   const profileStoryGroup = currentUser ? applyLocalViewedStories(
-    [await getUserStoryGroup(targetUid, currentUser.uid).catch((): null => null)],
+    [storyGroup],
     currentUser.uid,
   )[0] || null : null;
-  if (window.location.hash !== routeHash) return;
   const profileStoryBtnHTML = profileStoryGroup?.hasUnseen
     ? `<button class="btn btn-secondary profile-story-open" id="btn-profile-story" data-author-id="${targetUid}">${t('ストーリーを見る')}</button>`
     : '';
-  let friendshipStatus = 'none';
   let friendBtnHTML = '';
   if (!isOwnProfile && currentUser?.uid) {
-    friendshipStatus = await getFriendshipStatus(currentUser.uid, targetUid);
     switch (friendshipStatus) {
       case 'none':
         friendBtnHTML = `<button class="btn btn-primary" id="btn-add-friend">${t('友達追加')}</button>`;
@@ -394,8 +395,8 @@ export async function renderProfilePage(params: ProfilePageParams = {}): Promise
           <p class="profile-username">@${username}</p>
           <p class="profile-bio${bio ? '' : ' profile-bio-empty'}">${bio || t('自己紹介はまだありません')}</p>
           <div class="profile-stats">
-            <div class="profile-stat">
-              <span class="profile-stat-count">${postCount}</span>
+            <div class="profile-stat" id="profile-post-stat" style="visibility:hidden">
+              <span class="profile-stat-count"></span>
               <span class="profile-stat-label">${t('件のポスト')}</span>
             </div>
             <a href="#/profile/${targetUid}/friends" class="profile-stat-link" data-navigate>
@@ -474,12 +475,7 @@ export async function renderProfilePage(params: ProfilePageParams = {}): Promise
     openStoryViewer(targetUid, profileStoryGroup ? [profileStoryGroup] : null);
   });
 
-  await loadProfilePosts(targetUid);
-  if (window.location.hash !== routeHash) return;
   setupProfileAskAiAndSearch(targetUid, profile.username || targetUid);
-  if (isOwnProfile) {
-
-  }
 
   container.querySelectorAll<HTMLElement>('[data-profile-media]').forEach(el => {
     const open = () => {
@@ -500,7 +496,6 @@ export async function renderProfilePage(params: ProfilePageParams = {}): Promise
     tab.addEventListener('click', async () => {
       tabs.forEach(t => t.classList.remove('active'));
       tab.classList.add('active');
-      const content = document.getElementById('profile-content');
       if (tab.dataset.tab === 'posts') {
         await loadProfilePosts(targetUid);
       } else if (tab.dataset.tab === 'replies') {
@@ -514,8 +509,7 @@ export async function renderProfilePage(params: ProfilePageParams = {}): Promise
       }
     });
   });
-
-
+  await loadProfilePosts(targetUid, profile);
 }
 
 async function renderPinnedPostSection(uid: string, profile: (DbUser & { pinnedPostId?: string }) | null, isOwnProfile: boolean): Promise<void> {
@@ -951,25 +945,36 @@ export async function renderUserMentionRedirectPage(params: ProfilePageParams = 
   }
 }
 
-async function loadProfilePosts(uid: string): Promise<void> {
+async function loadProfilePosts(uid: string, displayProfile?: Awaited<ReturnType<typeof getDisplayUserProfile>>): Promise<void> {
   const content = document.getElementById('profile-content');
   if (!content) return;
+  const profilePage = content.parentElement;
+  const canRenderPosts = () => content.isConnected && Boolean(profilePage?.querySelector('.profile-tab.active[data-tab="posts"]'));
   try {
     const viewerId = getState('user')?.uid || '';
     const { posts } = await getUserPosts(uid, viewerId, 'all');
     const allPosts = posts.filter(post => post.userId === uid);
-    const profile = await getDisplayUserProfile(uid).catch((): null => null);
+    const stat = profilePage?.querySelector<HTMLElement>('#profile-post-stat');
+    const count = stat?.querySelector('.profile-stat-count');
+    if (stat && count && stat.isConnected) {
+      count.textContent = String(allPosts.length);
+      stat.style.visibility = '';
+    }
+    if (!canRenderPosts()) return;
+
+    const profile = displayProfile ?? await getDisplayUserProfile(uid).catch((): null => null);
     const pinnedPostId = typeof profile?.pinnedPostId === 'string' ? profile.pinnedPostId : '';
     const regularPosts = allPosts.filter(post => post.id !== pinnedPostId);
     const enriched = await enrichPosts(regularPosts, getState('user')?.uid);
     let pinnedEnriched: ProfileEnrichedPost | null = null;
     if (pinnedPostId) {
       const pinnedSource = allPosts.find(post => post.id === pinnedPostId) || await getPostById(pinnedPostId).catch((): null => null);
-      if (pinnedSource) {
+      if (pinnedSource?.userId === uid) {
         pinnedEnriched = (await enrichPosts([{ ...pinnedSource, isPinnedProfilePost: true }], getState('user')?.uid))[0] || null;
       }
     }
 
+    if (!canRenderPosts()) return;
     if (!pinnedEnriched && enriched.length === 0) {
       content.innerHTML = renderEmptyState(t('まだ投稿がありません'), '📝');
       return;
@@ -989,6 +994,7 @@ async function loadProfilePosts(uid: string): Promise<void> {
     setupPostEventListeners(content);
     decorateStoryAvatars(content);
   } catch (e) {
+    if (!canRenderPosts()) return;
     console.error('loadProfilePosts error:', e);
     content.innerHTML = renderEmptyState(t('読み込みに失敗しました'), '😵');
     return;
