@@ -743,11 +743,11 @@ export async function renderNotificationsPage() {
   `;
 
   try {
-    const firstPage = await getNotificationsPage(currentUser.uid, 30);
-    if (window.location.hash !== routeHash) return;
-    let notifs = firstPage.notifications;
-    let nextCursor = firstPage.cursor;
-    let hasMoreNotifications = firstPage.hasMore;
+    type NotificationPage = Awaited<ReturnType<typeof getNotificationsPage>>;
+    let notifs: NotificationPage['notifications'] = [];
+    let nextCursor: NotificationPage['cursor'] = null;
+    let hasMoreNotifications = false;
+    let hasLoadedNotifications = false;
     const list = document.getElementById('notifications-list');
     const filters: NotificationFilter[] = [
       { key: 'all', label: t('すべて'), types: null },
@@ -772,7 +772,7 @@ export async function renderNotificationsPage() {
         return `
           <button class="notification-filter ${activeFilter === filter.key ? 'active' : ''}" data-filter="${filter.key}" role="tab" aria-selected="${activeFilter === filter.key ? 'true' : 'false'}">
             <span>${filter.label}</span>
-            <span class="notification-filter-count">${count}</span>
+            ${hasLoadedNotifications ? `<span class="notification-filter-count">${count}</span>` : ''}
             ${unread ? `<span class="notification-filter-unread">${unread}</span>` : ''}
           </button>
         `;
@@ -789,7 +789,7 @@ export async function renderNotificationsPage() {
     const renderNotificationList = () => {
       const active = filters.find(f => f.key === activeFilter) || filters[0];
       const visible = active.types ? notifs.filter(n => active.types.includes(n.type)) : notifs;
-      if (!list) return;
+      if (!list || !hasLoadedNotifications) return;
       if (visible.length === 0) {
         list.innerHTML = renderEmptyState(t('通知はありません'), '🔔');
         updateLoadMoreButton();
@@ -805,13 +805,15 @@ export async function renderNotificationsPage() {
       });
       updateLoadMoreButton();
     };
-    if (notifs.length === 0) {
-      list.innerHTML = renderEmptyState(t('通知はありません'), '🔔');
-      updateLoadMoreButton();
-    } else {
-      renderFilterTabs();
-      renderNotificationList();
-    }
+    renderFilterTabs();
+    const firstPage = await getNotificationsPage(currentUser.uid, 30);
+    if (!list?.isConnected || window.location.hash !== routeHash) return;
+    notifs = firstPage.notifications;
+    nextCursor = firstPage.cursor;
+    hasMoreNotifications = firstPage.hasMore;
+    hasLoadedNotifications = true;
+    renderFilterTabs();
+    renderNotificationList();
 
     document.getElementById('mark-all-read')?.addEventListener('click', async () => {
       await markAllNotificationsRead(currentUser.uid);
