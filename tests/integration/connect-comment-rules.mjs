@@ -159,10 +159,10 @@ try {
   await content('invalid', { action: 'feed' }, 401);
   const image = { kind: 'image', name: 'fixture.png', storagePath: 'fixture', url: '/media/fixture' };
   const reply = await save(replyAuthor, 'public-post', root, '', [image]);
-  const cleanup = (token, candidates) => fetch(`http://127.0.0.1:${server.address().port}/cleanup`, {
+  const cleanup = (token, candidates, type = 'comment') => fetch(`http://127.0.0.1:${server.address().port}/cleanup`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-    body: JSON.stringify({ candidates }),
+    body: JSON.stringify({ type, candidates }),
   });
   const expiredId = 'expired-upload-fixture';
   const cleanupCandidates = [{ ownerId: replyAuthor.uid, commentId: reply }, { ownerId: replyAuthor.uid, commentId: expiredId }];
@@ -187,6 +187,39 @@ try {
   ]);
   assert.equal(retirement.status, 'fulfilled');
   assert.notEqual(retirement.value === 1, publication.status === 'fulfilled');
+  const managedId = digit => 'p-' + digit.repeat(64) + '-0';
+  const committedPostId = managedId('a');
+  const scheduledPostId = managedId('b');
+  const expiredPostId = managedId('c');
+  const racingPostId = managedId('d');
+  const newPost = { userId: replyAuthor.uid, visibility: 'private', text: 'Managed media', createdAt: serverTimestamp(), publishedAt: serverTimestamp() };
+  const newSchedule = { ...newPost, publishedAt: null, scheduledAt: Timestamp.fromMillis(Date.now() + 60_000) };
+  await setDoc(doc(replyAuthor.db, 'posts', committedPostId), newPost);
+  await setDoc(doc(replyAuthor.db, 'scheduledPosts', scheduledPostId), newSchedule);
+  const probePostCleanup = candidates => cleanup('emulator-fixture-secret', candidates, 'post');
+  const postCandidates = [committedPostId, scheduledPostId, expiredPostId].map(postId => ({ ownerId: replyAuthor.uid, postId }));
+  assert.equal((await probePostCleanup([{ ownerId: replyAuthor.uid, postId: 'historical-post' }])).status, 422);
+  const retiredPosts = await probePostCleanup(postCandidates);
+  assert.equal(retiredPosts.status, 200);
+  assert.deepEqual((await retiredPosts.json()).abandoned, [postCandidates[2]]);
+  const retiredPostMarker = doc(replyAuthor.db, 'users', replyAuthor.uid, 'retiredPostMedia', expiredPostId);
+  const retiredAt = (await getDoc(retiredPostMarker)).data().retiredAt.toMillis();
+  assert.equal((await probePostCleanup([postCandidates[2]])).status, 200);
+  assert.equal((await getDoc(retiredPostMarker)).data().retiredAt.toMillis(), retiredAt);
+  await assert.rejects(getDoc(doc(owner.db, retiredPostMarker.path)), { code: 'permission-denied' });
+  await assert.rejects(deleteDoc(retiredPostMarker), { code: 'permission-denied' });
+  await assert.rejects(setDoc(doc(replyAuthor.db, 'posts', expiredPostId), newPost), { code: 'permission-denied' });
+  await assert.rejects(setDoc(doc(replyAuthor.db, 'scheduledPosts', expiredPostId), newSchedule), { code: 'permission-denied' });
+  await setDoc(doc(replyAuthor.db, 'posts', expiredPostId.replace(/-0$/, '-r' + Math.floor(retiredAt) + '-0')), newPost);
+  const [postRetirement, postSchedule] = await Promise.allSettled([
+    probePostCleanup([{ ownerId: replyAuthor.uid, postId: racingPostId }]).then(async response => {
+      assert.equal(response.status, 200);
+      return (await response.json()).abandoned.length;
+    }),
+    setDoc(doc(replyAuthor.db, 'scheduledPosts', racingPostId), newSchedule),
+  ]);
+  assert.equal(postRetirement.status, 'fulfilled');
+  assert.notEqual(postRetirement.value === 1, postSchedule.status === 'fulfilled');
   const nested = await save(owner, 'public-post', reply, 'with attachments', [image, { ...image, name: 'second.png' }]);
   assert.equal((await getDoc(doc(owner.db, 'comments', nested))).data().attachments.length, 2);
   await assert.rejects(save(replyAuthor, 'private-post', null, 'denied'), { code: 'permission-denied' });

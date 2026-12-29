@@ -23,7 +23,7 @@ import {
   markNotificationRead, markAllNotificationsRead,
   createNotification,
   getTrendingPosts,
-  votePoll, uploadFile, uploadAttachmentFile, uploadComposerAttachments, prepareAttachmentFile, deleteAttachmentFiles,
+  votePoll, uploadFile, uploadAttachmentFile, uploadComposerAttachments, saveComposerPost, prepareAttachmentFile, deleteAttachmentFiles,
   toggleRepost, getRepostedPostIds, getUserComments, getUserPostCount,
   toggleCommentLike, updateComment,
   getFollowers, getFollowing, areMutualFriends,
@@ -3207,8 +3207,6 @@ async function openQuoteRepostModal(postId: string, commentId = ''): Promise<voi
     }
     quoteSubmitting = true;
     btn.disabled = true;
-    let attachments: Attachment[] = [];
-    let writeStarted = false;
     const quoteOverlay = getEl(modalId);
     const deferQuoteDialog = !scheduledAt && Boolean(feedState.feedContainer?.isConnected);
     if (deferQuoteDialog) {
@@ -3223,21 +3221,10 @@ async function openQuoteRepostModal(postId: string, commentId = ''): Promise<voi
       quoteDraftId = draft?.id || quoteDraftId;
       if (quoteDraftId) await saveDraftMedia(currentUser.uid, quoteDraftId, { images: selectedImages, video: selectedVideoFile }).catch(() => {});
       const submissionId = await postSubmissionId(draft || { id: crypto.randomUUID(), text }, selectedImages, selectedVideoFile);
-      attachments = await uploadComposerAttachments([...selectedImages], (file, index) =>
-        uploadAttachmentFile(file, createPostMediaStoragePath(currentUser.uid, file, 'image', `${submissionId}-${index}`)));
-      const imageURLs = attachments.map(attachment => attachment.url);
-      imageURLs.push(...selectedGifUrls);
-      let videoURL = '';
-      if (selectedVideoFile) {
-          const mimeType = await sniffAttachmentMimeType(selectedVideoFile);
-        if (!mimeType.startsWith('video/')) throw new Error('unsupported_video_file');
-        const path = createPostMediaStoragePath(currentUser.uid, selectedVideoFile, 'video', submissionId);
-        const attachment = await uploadAttachmentFile(selectedVideoFile, path);
-        videoURL = attachment.url;
-        attachments.push(attachment);
-      }
-      writeStarted = true;
-      const quote = await createQuotePost({ userId: currentUser.uid, text, quotedPostId: postId, quotedCommentId: commentId, imageURLs, attachments, videoURL, scheduledAt }, submissionId);
+      const quote = await saveComposerPost(currentUser.uid, submissionId, [...selectedImages], [...selectedGifUrls], selectedVideoFile,
+        (id, media) => createQuotePost({
+          userId: currentUser.uid, text, quotedPostId: postId, quotedCommentId: commentId, ...media, scheduledAt,
+        }, id));
       deletePostDraft(currentUser.uid, quoteDraftId);
       quote.author = getState('userProfile');
       quote.liked = false;
@@ -3246,7 +3233,6 @@ async function openQuoteRepostModal(postId: string, commentId = ''): Promise<voi
       showAppToast(scheduledAt ? t('予約投稿を保存しました') : t('引用リポストしました'), 'success');
       close(false);
     } catch (error) {
-      if (!writeStarted) void deleteAttachmentFiles(attachments);
       if (deferQuoteDialog && quoteOverlay?.isConnected) {
         quoteOverlay.classList.remove('hidden');
         document.body.classList.add('quote-repost-modal-open');
@@ -3870,39 +3856,19 @@ function setupPostCreation() {
     const restoreFullscreen = composerFullscreenOpen && !scheduledAt;
     if (restoreFullscreen) closeComposerFullscreen(false);
     const removePreview = scheduledAt ? () => {} : stagePostPreview(text, currentUser.uid, selectedImages, selectedGifUrls);
-    let attachments: Attachment[] = [];
     let committed = false;
-    let writeStarted = false;
 
     try {
       if (scheduledAt && scheduledAt.getTime() <= Date.now()) throw new Error('未来の日時を指定してください');
       const savedDraft = persistCurrentDraft();
       await draftMediaWrite?.catch(() => {});
       const submissionId = await postSubmissionId(savedDraft || { ...currentDraftPayload(), id: crypto.randomUUID() }, selectedImages, selectedVideoFile);
-      attachments = await uploadComposerAttachments([...selectedImages], (file, index) =>
-        uploadAttachmentFile(file, createPostMediaStoragePath(currentUser.uid, file, 'image', `${submissionId}-${index}`)));
-      const imageURLs = attachments.map(attachment => attachment.url);
-      imageURLs.push(...selectedGifUrls);
-
-      let videoURL = '';
-      if (selectedVideoFile) {
-        const mimeType = await sniffAttachmentMimeType(selectedVideoFile);
-        if (!mimeType.startsWith('video/')) throw new Error('unsupported_video_file');
-        const path = createPostMediaStoragePath(currentUser.uid, selectedVideoFile, 'video', submissionId);
-        const attachment = await uploadAttachmentFile(selectedVideoFile, path);
-        videoURL = attachment.url;
-        attachments.push(attachment);
-      }
       if (!currentThreadId && isThread) currentThreadId = `thread_${Date.now()}_${currentUser.uid}`;
 
-      const postPayload: CreatePostPayload = {
+      const postPayload: Omit<CreatePostPayload, 'imageURLs' | 'imageAlts' | 'videoURL'> = {
         userId: currentUser.uid,
         contentType: (contentKindInput?.value || 'user') as CreatePostPayload['contentType'],
         text,
-        imageURLs,
-        imageAlts: selectedImageAlts.slice(0, imageURLs.length),
-        videoURL,
-        attachments,
         threadId: currentThreadId,
         visibility: visibilityInput?.value || 'public',
         scheduledAt,
@@ -3930,10 +3896,13 @@ function setupPostCreation() {
         visibility: postPayload.visibility,
         scheduledAt,
       }));
-      writeStarted = true;
-      const posts = draftQuotedPostId
-        ? await createQuoteThread({ ...postPayload, quotedPostId: draftQuotedPostId, quotedCommentId: draftQuotedCommentId }, threadEntries, submissionId)
-        : await createPostThread([postPayload, ...threadEntries], submissionId);
+      const imageAlts = [...selectedImageAlts];
+      const posts = await saveComposerPost(currentUser.uid, submissionId, [...selectedImages], [...selectedGifUrls], selectedVideoFile, (id, media) => {
+        const outgoing = { ...postPayload, ...media, imageAlts: imageAlts.slice(0, media.imageURLs.length) };
+        return draftQuotedPostId
+          ? createQuoteThread({ ...outgoing, quotedPostId: draftQuotedPostId, quotedCommentId: draftQuotedCommentId }, threadEntries, id)
+          : createPostThread([outgoing, ...threadEntries], id);
+      });
       committed = true;
       for (const post of posts) {
         post.author = getState('userProfile');
@@ -4000,7 +3969,6 @@ function setupPostCreation() {
         if (addThreadBtn) addThreadBtn.style.display = 'none';
       }
     } catch (e) {
-      if (!writeStarted) void deleteAttachmentFiles(attachments);
       if (committed) {
         showAppToast('投稿は保存されました。画面を更新して確認してください。', 'info');
         return;

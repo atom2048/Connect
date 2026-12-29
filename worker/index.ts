@@ -30,7 +30,8 @@ import { controlFetch } from './ai/control-plane';
 import { AiPredeployError, runAiPredeploy } from './ai/predeploy';
 import { createMediaAccessTicket, verifyMediaAccessTicket } from './mediaAccess';
 import { parseMediaByteRange, resolveMediaByteRange } from './mediaRange';
-import { canonicalPostMediaKey, postMediaObjectKeys, referencedLegacyObject, resolveLegacyMediaObjects, sourceKey } from './legacyMedia';
+import { canonicalPostMediaKey, parseManagedPostMediaKey, postMediaObjectKeys, referencedLegacyObject, resolveLegacyMediaObjects, sourceKey } from './legacyMedia';
+import { sweepFirestorePostMedia } from './postMediaCleanup';
 import { COMMENT_IMAGE_MAX_BYTES, COMMENT_IMAGES_MAX, FIRESTORE_COMMENT_MEDIA_PATH as COMMENT_MEDIA_KEY, canReadD1CommentMedia, commentAuthorPredicate, getD1CommentPost, isCommentImageType, parseD1CommentMediaKey, readCommentImages, sweepD1CommentMedia, sweepFirestoreCommentMedia } from './commentMedia';
 import { createCommentRecord, getVisibleCommentRecord, type StoredComment, createPostRecord, markImportedPostDeleted, recordPollVote, replaceImportedMedia, updateImportedPostVisibility, upsertImportedComment, upsertImportedPost } from './repositories/content';
 import { commitFirebaseComment, firebaseCommentEndpoint } from './firebaseComments';
@@ -327,6 +328,8 @@ export async function addPostMediaTickets(env: Env, post: Record<string, unknown
     let key = '';
     try { key = decodeURIComponent(route.pathname.slice('/media/'.length)); } catch { return null; }
     if (!safeProtectedMediaKey(key) || (!key.startsWith('migration/') && !key.startsWith('posts/'))) return null;
+    const submission = parseManagedPostMediaKey(key);
+    if (submission && (submission.ownerId !== authorId || submission.postId !== postId)) return null;
     if (nested && key.startsWith('posts/') && (!authorId || key.split('/')[1] !== authorId)) return null;
     if (nested && key.startsWith('migration/') && !key.startsWith(`migration/${postId}/`)) return null;
     try {
@@ -818,8 +821,11 @@ export async function media(request: Request, env: Env, key: string): Promise<Re
       if (grant && viewer && grant.viewerId !== viewer.id) return error('media_not_found', 404);
       const viewerId = grant ? grant.viewerId : (viewer?.id || null);
       const visibility = visibilityPredicate(viewerId, 'p');
-      const postPredicate = grant ? 'AND p.id = ?' : '';
-      const postBindings = grant ? [grant.postId] : [];
+      const managedPostId = parseManagedPostMediaKey(key)?.postId;
+      if (managedPostId && grant && grant.postId !== managedPostId) return error('media_not_found', 404);
+      const scopedPostId = managedPostId || grant?.postId;
+      const postPredicate = scopedPostId ? 'AND p.id = ?' : '';
+      const postBindings = scopedPostId ? [scopedPostId] : [];
       const mediaURL = `/media/${key}`;
       const nestedOwnerId = key.match(/^posts\/([A-Za-z0-9_-]{1,160})\//)?.[1];
       const nestedMigrationPostId = key.match(/^migration\/([A-Za-z0-9_-]{1,160})\//)?.[1];
@@ -827,7 +833,7 @@ export async function media(request: Request, env: Env, key: string): Promise<Re
       const profileScope = nestedOwnerId ? 'AND pr.id=?' : `AND EXISTS (
         SELECT 1 FROM legacy_media_map lm WHERE lm.object_key=?
         AND substr(lm.source_path,1,length('profiles/' || pr.id || '/'))='profiles/' || pr.id || '/')`;
-      const profileReference = grant ? '' : `UNION ALL
+      const profileReference = scopedPostId ? '' : `UNION ALL
         SELECT 1 AS allowed, NULL id, NULL author_id, NULL visibility, NULL content_source, NULL firestore_update_time, NULL media_json
         FROM profiles pr WHERE (pr.avatar_url=? OR pr.cover_url=?) ${profileScope}`;
       const nestedReference = nestedOwnerId
@@ -852,7 +858,7 @@ export async function media(request: Request, env: Env, key: string): Promise<Re
         ${profileReference}
         LIMIT 1`)
         .bind(...visibility.bindings, ...postBindings, ...(nestedOwnerId ? [nestedOwnerId] : []),
-          mediaURL, ...nestedReferenceBindings, ...(grant ? [] : [mediaURL, mediaURL, nestedOwnerId || key]))
+          mediaURL, ...nestedReferenceBindings, ...(scopedPostId ? [] : [mediaURL, mediaURL, nestedOwnerId || key]))
         .first<ProjectionSource & { allowed: number }>();
       if (!visibleReference) return error('media_not_found', 404);
       const usesPrivateGrant = grant && visibleReference.visibility !== 'public' && !request.headers.has('authorization');
@@ -1916,6 +1922,9 @@ export default {
         await sweepFirestoreCommentMedia(env.DB, env.MEDIA, now(), env.COMMENT_MEDIA_CLEANUP_ORIGIN, env.COMMENT_MEDIA_CLEANUP_SECRET)
           .then(counts => console.log(JSON.stringify({ event: 'firestore_comment_media_sweep', ...counts })))
           .catch(() => console.warn('firestore_comment_media_sweep_failed'));
+        await sweepFirestorePostMedia(env.DB, env.MEDIA, now(), env.COMMENT_MEDIA_CLEANUP_ORIGIN, env.COMMENT_MEDIA_CLEANUP_SECRET)
+          .then(counts => console.log(JSON.stringify({ event: 'firestore_post_media_sweep', ...counts })))
+          .catch(() => console.warn('firestore_post_media_sweep_failed'));
       }
     }
     if (env.DB) {

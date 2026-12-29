@@ -1,6 +1,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import { FieldValue } from 'firebase-admin/firestore';
 
+const managedPostId = /^p-[a-f0-9]{64}(?:-r[1-9][0-9]{0,12})?-0$/;
 const validId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,160}$/.test(value);
 
 function authorized(req, secret) {
@@ -14,24 +15,32 @@ export function createCommentMediaCleanupHandler(db, secret) {
     res.setHeader('Cache-Control', 'no-store');
     if (req.method !== 'POST') return res.status(405).json({ error: 'method_not_allowed' });
     if (!authorized(req, secret)) return res.status(404).json({ error: 'not_found' });
+    const type = req.body?.type || 'comment';
+    const isPost = type === 'post';
+    const idField = isPost ? 'postId' : 'commentId';
     const candidates = req.body?.candidates;
-    if (!Array.isArray(candidates) || candidates.length < 1 || candidates.length > 32
-      || !candidates.every(item => validId(item?.ownerId) && validId(item?.commentId))) {
+    if ((type !== 'comment' && !isPost) || !Array.isArray(candidates) || candidates.length < 1 || candidates.length > 32
+      || !candidates.every(item => validId(item?.ownerId) && validId(item?.[idField]) && (!isPost || managedPostId.test(item[idField])))) {
       return res.status(422).json({ error: 'invalid_candidates' });
     }
-    const unique = [...new Map(candidates.map(item => [`${item.ownerId}/${item.commentId}`, item])).values()];
+    const unique = [...new Map(candidates.map(item => [item.ownerId + '/' + item[idField], {
+      ownerId: item.ownerId, [idField]: item[idField],
+    }])).values()];
     try {
       const abandoned = await db.runTransaction(async tx => {
-        const commentIds = [...new Set(unique.map(item => item.commentId))];
-        const comments = await tx.getAll(...commentIds.map(id => db.collection('comments').doc(id)));
-        const live = new Set(comments.filter(doc => doc.exists).map(doc => doc.id));
-        const missing = unique.filter(item => !live.has(item.commentId));
-        for (const { ownerId, commentId } of missing) {
-          // Deny reusing this submission ID before allowing the Worker to delete its files.
-          const marker = db.collection('users').doc(ownerId).collection('retiredCommentMedia').doc(commentId);
-          tx.set(marker, { retiredAt: FieldValue.serverTimestamp() }, { merge: true });
+        const ids = [...new Set(unique.map(item => item[idField]))];
+        const collections = isPost ? ['posts', 'scheduledPosts'] : ['comments'];
+        const documents = await tx.getAll(...collections.flatMap(name => ids.map(id => db.collection(name).doc(id))));
+        const live = new Set(documents.filter(doc => doc.exists).map(doc => doc.id));
+        const missing = unique.filter(item => !live.has(item[idField]));
+        const markerPath = isPost ? 'retiredPostMedia' : 'retiredCommentMedia';
+        const markers = missing.map(item => db.collection('users').doc(item.ownerId).collection(markerPath).doc(item[idField]));
+        const existing = isPost && markers.length ? await tx.getAll(...markers) : [];
+        for (const [index, marker] of markers.entries()) {
+          // A post retry derives the same replacement ID from this immutable timestamp.
+          if (!existing[index]?.exists) tx.set(marker, { retiredAt: FieldValue.serverTimestamp() }, { merge: true });
         }
-        return missing.map(({ ownerId, commentId }) => ({ ownerId, commentId }));
+        return missing;
       });
       return res.status(200).json({ abandoned });
     } catch (error) {

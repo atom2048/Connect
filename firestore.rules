@@ -145,10 +145,20 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    function postSubmissionIsActive(postId) {
+      return !postId.matches('^p-[a-f0-9]{64}(-r[1-9][0-9]{0,12})?-0$')
+        || !exists(/databases/$(database)/documents/users/$(request.auth.uid)/retiredPostMedia/$(postId));
+    }
+
+    match /users/{userId}/retiredPostMedia/{postId} {
+      allow get: if isOwner(userId);
+      allow list, write: if false;
+    }
+
     match /scheduledPosts/{postId} {
       allow get: if isAuth() && (resource == null || isFieldOwner('userId'));
       allow list: if isFieldOwner('userId');
-      allow create: if isOwner(request.resource.data.userId) && hasSafePostText()
+      allow create: if isOwner(request.resource.data.userId) && hasSafePostText() && postSubmissionIsActive(postId)
         && request.resource.data.publishedAt == null
         && noQuoteSnapshot(request.resource.data)
         && request.resource.data.scheduledAt is timestamp && request.resource.data.scheduledAt > request.time;
@@ -165,6 +175,7 @@ service cloud.firestore {
       // The authenticated content API filters cross-author lists before serializing them.
       allow list: if isFieldOwner('userId');
       allow create: if (isOwner(request.resource.data.userId) && hasSafePostText() && noQuoteSnapshot(request.resource.data)
+        && postSubmissionIsActive(postId)
         && (!('publishedAt' in request.resource.data)
           || request.resource.data.publishedAt == request.time)) || isAdmin();
       allow update: if isAdminPostModerationUpdate() || (

@@ -9,7 +9,7 @@ import { app, auth, db } from './firebase.ts';
 import { ACTIVE_NOTIFICATION_TYPES, isActiveNotificationType, shouldCreateNotification } from './notificationDomain.ts';
 import { extractHashtagKeys } from './searchDomain.ts';
 import { generateAvatarColor } from './utils.ts';
-import { createAttachmentRecord, prepareImageAttachment, readAttachmentMetadata, resolveAttachmentMimeType, sanitizeAttachments, sniffAttachmentMimeType, uploadAttachmentsInOrder } from './attachments.ts';
+import { createAttachmentRecord, createPostMediaStoragePath, prepareImageAttachment, readAttachmentMetadata, resolveAttachmentMimeType, sanitizeAttachments, sniffAttachmentMimeType, uploadAttachmentsInOrder } from './attachments.ts';
 import type {
   Attachment,
   PostContentKind,
@@ -899,6 +899,7 @@ export function prepareAttachmentFile(file: File, createPreview = true) {
 export async function uploadAttachmentFile(file: File, path: string, onProgress: ProgressHandler | null = null): Promise<Attachment> {
   await sniffAttachmentMimeType(file);
   const shouldPreview = !path.startsWith('comment-media/');
+  const sharedSubmission = path.startsWith('posts/') && path.split('/')[2] === 'submission';
   const preparation = prepareAttachmentFile(file, shouldPreview);
   const started = performance.now();
   const previewPath = shouldPreview ? createPreviewStoragePath(path) : '';
@@ -909,11 +910,11 @@ export async function uploadAttachmentFile(file: File, path: string, onProgress:
   const { metadata, preview } = await preparation;
   performance.measure('connect:media:upload', { start: started, end: performance.now() });
   if (originalResult.status === 'rejected') {
-    await deleteAttachmentFiles([], [path, previewPath]);
+    if (!sharedSubmission) await deleteAttachmentFiles([], [path, previewPath]);
     throw originalResult.reason;
   }
   const previewUrl = previewResult.status === 'fulfilled' ? previewResult.value : '';
-  if (!previewUrl && preview && previewPath) void deleteAttachmentFiles([], [previewPath]);
+  if (!sharedSubmission && !previewUrl && preview && previewPath) void deleteAttachmentFiles([], [previewPath]);
   return createAttachmentRecord(file, originalResult.value, { ...metadata, storagePath: path, previewUrl, previewStoragePath: previewUrl ? previewPath : '' });
 }
 
@@ -922,6 +923,44 @@ export function uploadComposerAttachments(
   upload: (file: File, index: number) => Promise<Attachment>,
 ): Promise<Attachment[]> {
   return uploadAttachmentsInOrder(files, upload, deleteAttachmentFiles);
+}
+
+type ComposerPostMedia = { attachments: Attachment[]; imageURLs: string[]; videoURL: string };
+
+export async function saveComposerPost<T>(
+  authorId: string, requestId: string, images: File[], remoteImages: string[], video: File | null,
+  write: (id: string, media: ComposerPostMedia) => Promise<T>,
+): Promise<T> {
+  const baseId = requestId;
+  if (!/^p-[a-f0-9]{64}$/.test(baseId)) throw new Error('invalid_post_request_id');
+  if (!images.length && !video) return write(baseId, { attachments: [], imageURLs: remoteImages, videoURL: '' });
+  if (video && !(await sniffAttachmentMimeType(video)).startsWith('video/')) throw new Error('unsupported_video_file');
+
+  let lastRetiredMillis = 0;
+  while (true) {
+    const postId = requestId + '-0';
+    const upload = (file: File, kind: 'image' | 'video', index: number) => {
+      const filename = createPostMediaStoragePath(authorId, file, kind, String(index)).split('/').at(-1);
+      return uploadAttachmentFile(file, 'posts/' + authorId + '/submission/' + postId + '/' + filename);
+    };
+    // A simultaneous submission may already be using these keys. The server sweep
+    // checks both post collections before deleting failed or abandoned uploads.
+    const attachments = await uploadAttachmentsInOrder(images, (file, index) => upload(file, 'image', index), async () => {});
+    const imageURLs = [...attachments.map(attachment => attachment.url), ...remoteImages];
+    const videoAttachment = video ? await upload(video, 'video', 0) : null;
+    if (videoAttachment) attachments.push(videoAttachment);
+    try {
+      return await write(requestId, { attachments, imageURLs, videoURL: videoAttachment?.url || '' });
+    } catch (error) {
+      if ((error as { code?: string })?.code !== 'permission-denied' || auth.currentUser?.uid !== authorId) throw error;
+      const marker = await getDocFromServer(doc(db, 'users', authorId, 'retiredPostMedia', postId)).catch((): null => null);
+      const retiredAt = marker?.data()?.retiredAt;
+      const retiredMillis = Math.floor(toMillis(retiredAt));
+      if (retiredMillis <= lastRetiredMillis || !/^[1-9][0-9]{0,12}$/.test(String(retiredMillis))) throw error;
+      lastRetiredMillis = retiredMillis;
+      requestId = baseId + '-r' + retiredMillis;
+    }
+  }
 }
 
 // ============================================================

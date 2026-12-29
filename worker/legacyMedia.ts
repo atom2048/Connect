@@ -43,8 +43,16 @@ export function canonicalPostMediaKey(key: string, authorId?: string): string | 
   return `posts/${owner}/${path.join('/')}`;
 }
 
+const MANAGED_POST_MEDIA_PATH = /^posts\/([A-Za-z0-9_-]{1,160})\/submission\/(p-[a-f0-9]{64}(?:-r[1-9][0-9]{0,12})?-0)\/(?:image_[0-9]+|video_0)(?:_preview)?\.[a-z0-9]{1,10}$/;
+
+export function parseManagedPostMediaKey(key: string): { ownerId: string; postId: string } | null {
+  const match = MANAGED_POST_MEDIA_PATH.exec(key);
+  return match ? { ownerId: match[1], postId: match[2] } : null;
+}
+
 export function postMediaObjectKeys(key: string): string[] {
   const canonical = canonicalPostMediaKey(key);
+  if (canonical && parseManagedPostMediaKey(canonical)) return [canonical];
   return canonical && !/^posts\/(?:comment-media|d1-comment-media)\//.test(canonical) ? [canonical, canonical.slice('posts/'.length)] : [key];
 }
 
