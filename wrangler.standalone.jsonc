@@ -15,7 +15,7 @@
     "AI_ADMIN_ONLY": "false",
     "AI_ENVIRONMENT": "production",
     "AI_ROLLOUT_PERCENT": "100",
-    "CONNECT_ALLOWED_ORIGINS": "https://sns-app-ashen.vercel.app",
+    "CONNECT_ALLOWED_ORIGINS": "https://sns-app-ashen.vercel.app,https://connect.yunedia.com",
     "FIREBASE_PROJECT_ID": "connect-b5e82",
     "COMMENT_MEDIA_CLEANUP_ORIGIN": "https://sns-app-ashen.vercel.app"
   },

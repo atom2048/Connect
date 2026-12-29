@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { getViewer, getViewerOrAnonymous } from '../auth';
+import { configuredOrigins } from '../origins';
 import { createQueryContext, isProductionFixturePost, json, visibilityPredicate } from '../lib';
 import type { Env } from '../types';
 import { CURRENT_AI_POLICY_VERSION, AI_LIMITS, LEGACY_MODEL_CHAINS, MODEL_CHAINS, resolveMediaUsage, type ModelKey } from './config';
@@ -144,13 +145,8 @@ async function interactionAllowed(env: Env, route: 'post' | 'profile', viewerId:
 }
 
 function validOrigin(request: Request, env: Env): boolean {
-  const raw = request.headers.get('origin');
-  if (!raw || raw === 'null') return false;
-  try {
-    const origin = new URL(raw).origin;
-    const allowed = (env.CONNECT_ALLOWED_ORIGINS || new URL(request.url).origin).split(',').map((value) => new URL(value.trim()).origin);
-    return allowed.includes(origin);
-  } catch { return false; }
+  const origin = request.headers.get('origin');
+  return origin !== null && configuredOrigins(env.CONNECT_ALLOWED_ORIGINS || new URL(request.url).origin).includes(origin);
 }
 
 async function boundedJson(request: Request): Promise<unknown> {
