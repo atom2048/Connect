@@ -1,0 +1,13 @@
+# Connect security review
+
+Trace Firebase Authentication and Worker session verification through the operation, authorization rule, and destination. Signed identity and an allowed browser origin serve different purposes. Evaluate anonymous readers, signed-in users, post owners, friends, blocked and muted users, moderators, and service identities at the same data boundaries. Treat author identity for anonymous posts, restricted media, and AI context as sensitive.
+
+- Firestore and Storage coverage includes their rules and the client paths still using them. D1 and R2 coverage includes Worker ownership and visibility checks, migration boundaries, and media tickets.
+- Ask AI coverage includes consent, generated context, provider credentials, rate limits, and cache partitioning. Verify proxy and direct Worker paths with authorized fixtures.
+- Dependency and CI coverage includes the lockfile, workflow permissions, public artifacts, configuration logs, headers, and production release actions.
+
+Keep internal threat inventories and finding details in restricted storage. Record scope, baseline commit, severity, disposition, and the checks that establish expected authorization and data handling. Require an independent defensive review before treating high-severity findings as closed.
+
+The Cloudflare Security Audit Skill full workflow has not run for this change. The local suite includes policy and media contracts. It cannot establish the number of production findings. The new Worker candidate tightens the explicit origin contract and verifies documented Firebase token claims through the existing JOSE library. The frontend candidate introduces a CSP in Report-Only mode. Review browser console violations with real Firebase sign-ins and media before enforcing it.
+
+References: [Firebase ID token requirements](https://firebase.google.com/docs/auth/admin/verify-id-tokens) and [Cloudflare Security Audit Skill](https://github.com/cloudflare/security-audit-skill).

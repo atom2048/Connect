@@ -40,10 +40,7 @@ import {
 } from '../components.ts';
 import { auth, db } from '../firebase.ts';
 import { doc, getDoc, collection, updateDoc, serverTimestamp } from 'firebase/firestore';
-import QRCode from 'qrcode';
-import jsQR from 'jsqr';
 import type { AuthUser, Post, TimestampLike, UserProfile } from '../types/domain.ts';
-import { openProfileAskAiDialog, setupAiPreferenceSettings } from '../askAi.ts';
 import { getPostContentKind, type PostContentKind } from '../contentKinds.ts';
 import {
   applyLocalViewedStories,
@@ -185,7 +182,8 @@ function setupProfileAskAiAndSearch(profileId: string, username: string): void {
       .map((card) => card.dataset.postId || '')
       .filter((postId) => /^[A-Za-z0-9_-]{1,160}$/.test(postId))
       .slice(0, 12);
-    void openProfileAskAiDialog(profileId, contextPostIds);
+    void import('../askAi.ts').then(({ openProfileAskAiDialog }) => openProfileAskAiDialog(profileId, contextPostIds))
+      .catch(() => showAppToast(t('Ask AIを利用できませんでした。'), 'error'));
   });
   const searchToggle = getElementById<HTMLButtonElement>('btn-profile-search');
   searchToggle?.addEventListener('click', (event) => {
@@ -902,7 +900,8 @@ export async function renderSettingsPage() {
     }
   });
   document.getElementById('settings-edit-profile')?.addEventListener('click', () => { if (profile) openEditProfileModal(profile); });
-  void setupAiPreferenceSettings(container);
+  void import('../askAi.ts').then(({ setupAiPreferenceSettings }) => setupAiPreferenceSettings(container))
+    .catch(() => showAppToast(t('Ask AIを利用できませんでした。'), 'error'));
   document.getElementById('settings-theme')?.addEventListener('click', toggleTheme);
   document.getElementById('settings-logout')?.addEventListener('click', async () => {
     const button = document.getElementById('settings-logout') as HTMLButtonElement | null;

@@ -1,6 +1,7 @@
 import './style.css';
 
 import { APP_ICON_PATH } from './config.ts';
+import { materialSymbol } from './materialSymbols.ts';
 import { calculateBottomNavigationContentInset } from './bottomNavigation.ts';
 import { getState, setState, onStateChange } from './state.ts';
 import { bindThemeSwitch, themeSwitchMarkup } from './themeSwitch.ts';
@@ -16,8 +17,7 @@ import type { UserProfile } from './types/domain.ts';
 import { bindPushServiceWorkerMessages, registerConnectServiceWorker, syncExistingPushSubscription } from './pushNotifications.ts';
 import { bindVideoLongPress } from './videoLongPress.ts';
 import { bindLazyVideoLoader as bindMediaLazyVideoLoader } from './lazyVideo.ts';
-import { renderLoginPage, renderForgotPasswordPage, renderResetPasswordPage } from './pageModules/auth.ts';
-import { renderFeedPage, showAppToast } from './pageModules/home.ts';
+import { releasePostViewTargets, renderFeedPage, showAppToast } from './pageModules/home.ts';
 import { ACTIVE_NOTIFICATION_TYPES } from './notificationDomain.ts';
 import { InitialLoadProgress, type InitialLoadSnapshot, type InitialLoadTaskDefinition } from './initialLoadProgress.ts';
 import { initialLoadDebugEnabled, waitForInitialLoadDebugStep } from './initialLoadDebug.ts';
@@ -114,14 +114,14 @@ function accountControlsMarkup(authenticated: boolean): string {
   if (!authenticated) {
     return `
           <a href="#/login" class="header-icon-btn header-login-btn" title="${t('ログイン')}" aria-label="${t('ログイン')}" data-navigate>
-            <span class="header-action-icon" aria-hidden="true">↪</span>
+            <span class="header-action-icon">${materialSymbol('login')}</span>
             <span class="header-action-label">${t('ログイン')}</span>
           </a>
         `;
   }
   return `
           <a href="#/settings" class="header-icon-btn header-settings-btn" title="${t('設定')}" aria-label="${t('設定')}" data-navigate>
-            <span class="header-action-icon">⚙</span>
+            <span class="header-action-icon">${materialSymbol('settings')}</span>
             <span class="header-action-label">${t('設定')}</span>
           </a>
         `;
@@ -405,20 +405,20 @@ function renderAppShell(): void {
   document.body.insertAdjacentHTML('beforeend', `
     <nav id="bottom-nav" class="bottom-nav ${currentUser ? '' : 'hidden'}">
       <a href="#/feed" class="nav-item" data-page="feed" data-navigate>
-        <span class="nav-icon">🏠</span>
+        <span class="nav-icon">${materialSymbol('home')}</span>
         <span class="nav-label">${t('ホーム')}</span>
       </a>
       <a href="#/explore" class="nav-item" data-page="explore" data-navigate>
-        <span class="nav-icon">🔍</span>
+        <span class="nav-icon">${materialSymbol('search')}</span>
         <span class="nav-label">${t('探す')}</span>
       </a>
       <a href="#/notifications" class="nav-item" data-page="notifications" data-navigate aria-label="${t('通知')}">
-        <span class="nav-icon" aria-hidden="true">🔔</span>
+        <span class="nav-icon">${materialSymbol('notifications')}</span>
         <span class="nav-label">${t('通知')}</span>
         <span class="nav-badge hidden" id="nav-notif-badge" aria-label="${t('未読の通知')}">0</span>
       </a>
       <a href="#/profile" class="nav-item" data-page="profile" data-navigate>
-        <span class="nav-icon">👤</span>
+        <span class="nav-icon">${materialSymbol('person')}</span>
         <span class="nav-label">${t('プロフィール')}</span>
       </a>
     </nav>
@@ -455,21 +455,21 @@ let activeInitialLoadSessionId = 0;
 registerRoute('/login', async () => {
   document.getElementById('header')?.classList.add('hidden');
   document.getElementById('bottom-nav')?.classList.add('hidden');
-  await renderLoginPage();
+  await (await import('./pageModules/auth.ts')).renderLoginPage();
   updateActiveNav();
 });
 
 registerRoute('/forgot-password', async () => {
   document.getElementById('header')?.classList.add('hidden');
   document.getElementById('bottom-nav')?.classList.add('hidden');
-  await renderForgotPasswordPage();
+  await (await import('./pageModules/auth.ts')).renderForgotPasswordPage();
   updateActiveNav();
 });
 
 registerRoute('/reset-password', async () => {
   document.getElementById('header')?.classList.add('hidden');
   document.getElementById('bottom-nav')?.classList.add('hidden');
-  await renderResetPasswordPage();
+  await (await import('./pageModules/auth.ts')).renderResetPasswordPage();
   updateActiveNav();
 });
 
@@ -646,7 +646,7 @@ async function renderRetiredDmRoute(): Promise<void> {
   if (!page) return;
   page.innerHTML = `
     <section class="empty-state retired-feature-page" role="status" aria-live="polite">
-      <div class="empty-emoji" aria-hidden="true">💬</div>
+      <div class="empty-emoji" aria-hidden="true">${materialSymbol('chat_bubble')}</div>
       <h1>DM機能は提供終了しました</h1>
       <p>現在、Connectではダイレクトメッセージを提供していません。</p>
       <a class="btn btn-primary" href="#/feed" data-navigate>フィードへ戻る</a>
@@ -892,6 +892,7 @@ async function initApp() {
         throwInitialRouteError: true,
         isActive: () => isCurrentRun(run),
         onRouteStart: (path) => {
+          releasePostViewTargets();
           run.trace.event('route', 'start', { endpointCategory: 'router' });
           initialLoad.startTask('page-request', sessionId);
           if (path !== '/feed') initialLoad.startTask('page-data', sessionId);

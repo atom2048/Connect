@@ -24,6 +24,11 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - name: Verify the design token export
+        run: |
+          npm run design:check
+          npm run design:export
+          git diff --exit-code -- design.tokens.json src/material-theme.css
       - run: npx playwright install --with-deps chromium
       - name: Run full release-blocking checks
         run: npm run media:release-gate

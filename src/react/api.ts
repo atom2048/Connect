@@ -1,3 +1,5 @@
+import { postShareUrl } from '../config';
+
 export type Profile = {
   id: string;
   displayName: string;
@@ -110,10 +112,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
  * page, including on a fresh browser session.
  */
 export function postUrl(postId: string): string {
-  const url = new URL(window.location.href);
-  url.search = '';
-  url.hash = `#/post/${encodeURIComponent(postId)}`;
-  return url.toString();
+  return postShareUrl(postId);
 }
 
 async function copyText(text: string): Promise<void> {

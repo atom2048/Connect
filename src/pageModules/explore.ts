@@ -39,8 +39,6 @@ import {
 import { db } from '../firebase.ts';
 import { doc, getDoc, collection, updateDoc, serverTimestamp } from 'firebase/firestore';
 import { toComment } from '../types/converters.ts';
-import QRCode from 'qrcode';
-import jsQR from 'jsqr';
 import { authorPostQuery, buildExploreRouteHash, parseExploreRouteState, type ExploreRouteState } from '../exploreRouteState.ts';
 import type { Attachment, AuthUser, Comment, Post, TimestampLike, UserProfile } from '../types/domain.ts';
 import { appendSavedComment, setupCommentDeleteButtons, setupCommentEditButtons, setupCommentLikeButtons, setupPostEventListeners } from './home.ts';

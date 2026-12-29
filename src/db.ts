@@ -481,21 +481,23 @@ async function fetchLatestProfileProjectionDataByIds(userIds: string[]): Promise
   return result;
 }
 
-async function mergeProfilesWithLatestProjection(storedProfiles: Record<string, UserProfileRecord | null>): Promise<Record<string, UserProfileRecord | null>> {
-  const ids = Object.keys(storedProfiles).filter(Boolean);
-  let latestById: Record<string, Record<string, unknown>> = {};
+async function readLatestProfileProjections(ids: string[]): Promise<Record<string, Record<string, unknown>>> {
   try {
-    latestById = await fetchLatestProfileProjectionDataByIds(ids);
+    return await fetchLatestProfileProjectionDataByIds(ids);
   } catch {
     // Compatibility with Workers that predate the batch route, and a narrow
     // fallback if that route has a transient failure.
     const entries = await Promise.all(ids.map(async (uid) => [uid, await fetchLatestProfileProjectionData(uid).catch((): null => null)] as const));
-    latestById = Object.fromEntries(entries.filter((entry): entry is readonly [string, Record<string, unknown>] => !!entry[1]));
+    return Object.fromEntries(entries.filter((entry): entry is readonly [string, Record<string, unknown>] => !!entry[1]));
   }
+}
+
+async function mergeProfilesWithLatestProjection(storedProfiles: Record<string, UserProfileRecord | null>, latestById?: Record<string, Record<string, unknown>>): Promise<Record<string, UserProfileRecord | null>> {
+  const projections = latestById ?? await readLatestProfileProjections(Object.keys(storedProfiles));
   const result: Record<string, UserProfileRecord | null> = {};
-  ids.forEach((uid) => {
+  Object.keys(storedProfiles).forEach((uid) => {
     const stored = storedProfiles[uid];
-    const latest = latestById[uid];
+    const latest = projections[uid];
     const projection = latest ? buildLatestProfileProjection(uid, latest, stored) : null;
     result[uid] = (mergeLatestDisplayProfile(stored, projection) as UserProfileRecord | null) || stored;
   });
@@ -504,8 +506,11 @@ async function mergeProfilesWithLatestProjection(storedProfiles: Record<string, 
 
 export async function getDisplayUserProfilesByIds(userIds: string[]): Promise<Record<string, UserProfileRecord | null>> {
   const uniqueIds = [...new Set(userIds.filter(Boolean))];
-  const storedProfiles = await getUserProfilesByIds(uniqueIds, { fresh: true });
-  return mergeProfilesWithLatestProjection(storedProfiles);
+  const [storedProfiles, latestById] = await Promise.all([
+    getUserProfilesByIds(uniqueIds, { fresh: true }),
+    readLatestProfileProjections(uniqueIds),
+  ]);
+  return mergeProfilesWithLatestProjection(storedProfiles, latestById);
 }
 
 async function readViewerDocs(collectionName: string, docIds: string[], cachePrefix: string): Promise<Set<string>> {

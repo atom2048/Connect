@@ -73,7 +73,7 @@ export function toggleTheme(): void {
 
 function applyTheme(theme: Theme): void {
   document.documentElement.setAttribute('data-theme', theme);
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#0f172a' : '#f8fafc');
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#1d1d1f' : '#f5f5f7');
 }
 
 function updateTheme(theme: Theme): void {

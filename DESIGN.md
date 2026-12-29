@@ -3,17 +3,75 @@ version: alpha
 name: Connect Design System
 description: Lightweight social UI system for Connect, balancing X-style density, Threads-style conversation, Instagram media polish, and Discord-like presence. Direct messaging and hashtag-trend surfaces are retired; legacy references below are historical only.
 colors:
-  primary: "#2563eb"
-  secondary: "#64748b"
-  tertiary: "#7c3aed"
-  neutral: "#eef2f7"
+  primary: "#005fc7"
+  secondary: "#465e7d"
+  tertiary: "#525869"
+  neutral: "#f5f5f7"
   surface: "#ffffff"
-  on-surface: "#0f172a"
-  muted: "#94a3b8"
-  border: "rgba(15, 23, 42, 0.08)"
-  error: "#dc2626"
+  on-surface: "#1d1d1f"
+  muted: "#50545d"
+  border: "#c6c9d1"
+  error: "#b3261e"
   success: "#166534"
   warning: "#92400e"
+  connect-brand-white: "#f5f5f7"
+  connect-brand-black: "#1d1d1f"
+  connect-brand-gray: "#aaaaaa"
+  connect-brand-blue: "#007aff"
+  md-primary: "#005fc7"
+  md-on-primary: "#ffffff"
+  md-primary-container: "#d7e7ff"
+  md-on-primary-container: "#001b3e"
+  md-secondary: "#465e7d"
+  md-on-secondary: "#ffffff"
+  md-secondary-container: "#d7e6fb"
+  md-on-secondary-container: "#102b47"
+  md-tertiary: "#525869"
+  md-on-tertiary: "#ffffff"
+  md-tertiary-container: "#e4e7f4"
+  md-on-tertiary-container: "#191e2d"
+  md-on-surface-variant: "#50545d"
+  md-surface-container-lowest: "#ffffff"
+  md-surface-container-low: "#f0f1f5"
+  md-surface-container: "#ebedf2"
+  md-surface-container-high: "#e4e7ed"
+  md-surface-container-highest: "#dce0e8"
+  md-outline: "#747782"
+  md-outline-variant: "#c6c9d1"
+  md-inverse-surface: "#303034"
+  md-inverse-on-surface: "#f3f0f5"
+  md-error: "#b3261e"
+  md-on-error: "#ffffff"
+  md-error-container: "#f9dedc"
+  md-on-error-container: "#410e0b"
+  md-shadow: "#000000"
+  md-scrim: "#000000"
+  md-primary-dark: "#aacaff"
+  md-on-primary-dark: "#002f63"
+  md-primary-container-dark: "#00458e"
+  md-on-primary-container-dark: "#d7e7ff"
+  md-secondary-dark: "#b5c9e7"
+  md-on-secondary-dark: "#213650"
+  md-secondary-container-dark: "#364c68"
+  md-on-secondary-container-dark: "#d7e6fb"
+  md-tertiary-dark: "#c5c9db"
+  md-on-tertiary-dark: "#2c3141"
+  md-tertiary-container-dark: "#424758"
+  md-on-tertiary-container-dark: "#e4e7f4"
+  md-on-surface-dark: "#eeedf1"
+  md-surface-container-lowest-dark: "#18181a"
+  md-surface-container-low-dark: "#232327"
+  md-surface-container-dark: "#29292d"
+  md-surface-container-high-dark: "#313137"
+  md-surface-container-highest-dark: "#3a3a41"
+  md-outline-dark: "#9698a1"
+  md-outline-variant-dark: "#4a4d55"
+  md-inverse-surface-dark: "#e5e2e7"
+  md-inverse-on-surface-dark: "#303034"
+  md-error-dark: "#ffb4ab"
+  md-on-error-dark: "#690005"
+  md-error-container-dark: "#93000a"
+  md-on-error-container-dark: "#ffdad6"
 typography:
   headline-lg:
     fontFamily: Noto Sans JP
@@ -120,14 +178,11 @@ The product should feel modern, readable, and socially alive. Avoid large decora
 
 ## Colors
 
-The palette uses cool neutral surfaces with one blue-to-purple accent.
+The fixed Connect brand uses Soft White #F5F5F7, Deep Black #1D1D1F, Neutral Gray #AAAAAA, and Modern Blue #007AFF. Light and dark themes use distinct Material 3 color roles. Primary labels pair with on-primary. Body text pairs with on-surface or on-surface-variant. Use outline for input boundaries and outline-variant for dividers.
 
-- **Primary (#2563eb):** main action, selected navigation, active tabs, links and focused states.
-- **Secondary (#64748b):** usernames, timestamps, helper text and metadata.
-- **Tertiary (#7c3aed):** paired with primary only for the Connect gradient accent.
-- **Neutral (#eef2f7):** app canvas behind white cards.
-- **Surface (#ffffff):** post cards, lists, settings sections, profile panels and modals.
-- **Error (#dc2626):** destructive actions only.
+Use surface-container roles to distinguish cards, navigation, and fields. Apply an 8% on-color layer on hover and a 12% layer on press for filled primary actions. Use error and on-error for destructive actions.
+
+The shell and post actions use local Material Symbols Outlined SVG paths. Give icon-only buttons a localized accessible name and hide decorative SVGs from assistive technology. Existing reaction and post content can include emoji.
 
 ## Typography
 

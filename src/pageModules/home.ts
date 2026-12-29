@@ -1,10 +1,11 @@
 import { showAppToast } from '../appToast.ts';
+import { materialSymbol } from '../materialSymbols.ts';
 import { deleteDraftMedia, readDraftMedia, saveDraftMedia } from '../postDraftMedia.ts';
 import { bindCommentComposer } from '../commentComposer.ts';
 import { getState, setState } from '../state.ts';
 import { escapeHtml, formatTime, formatRelativeTime, getFirebaseErrorMessage, isIndexError, getFirestoreIndexUrl, normalizeProfileBio } from '../utils.ts';
 import { t } from '../i18n.ts';
-import { APP_ICON_PATH } from '../config.ts';
+import { APP_ICON_PATH, postShareUrl } from '../config.ts';
 import { getPostContentKind } from '../contentKinds.ts';
 import { resolveAvatarURL } from '../avatar.ts';
 import { COMMENT_ATTACHMENT_LIMIT_BYTES, createPostMediaStoragePath, resolveAttachmentMimeType, sniffAttachmentMimeType } from '../attachments.ts';
@@ -43,10 +44,7 @@ import { bindVideoLongPress } from '../videoLongPress.ts';
 import { armModalClickShield, chooseAppAction, chooseDraftAction, confirmAppAction, isBackdropDismiss } from '../modalInteractions.ts';
 import { doc, getDoc, collection, updateDoc, serverTimestamp } from 'firebase/firestore';
 import type { DocumentSnapshot } from 'firebase/firestore';
-import QRCode from 'qrcode';
-import jsQR from 'jsqr';
 import type { Attachment, AuthUser, Comment, Poll, Post, Story, TimestampLike, UserProfile, Visibility } from '../types/domain.ts';
-import { getPostAiConsent, setPostAiConsent, setupAskAiButtons } from '../askAi.ts';
 import type { InitialLoadProgress } from '../initialLoadProgress.ts';
 import { waitForInitialLoadDebugStep } from '../initialLoadDebug.ts';
 import { classifyStartupError, retryWithBackoff, withTimeout } from '../startupResilience.ts';
@@ -509,9 +507,7 @@ function applyPostLikeState(postId: string, liked: boolean, likesCount: number, 
       btn.setAttribute('aria-pressed', liked ? 'true' : 'false');
       btn.setAttribute('aria-busy', syncing ? 'true' : 'false');
       btn.setAttribute('aria-label', liked ? t('いいね済み') : t('いいね'));
-      const icon = btn.querySelector<AppDomElement>('.action-icon');
       const label = btn.querySelector<AppDomElement>('.action-label');
-      if (icon) icon.textContent = liked ? '❤️' : '🤍';
       if (label) label.textContent = liked ? t('いいね済み') : t('いいね');
     });
     card.querySelectorAll<AppDomElement>('.like-count').forEach(countEl => {
@@ -523,13 +519,6 @@ function applyPostLikeState(postId: string, liked: boolean, likesCount: number, 
     post.liked = liked;
     post.likesCount = count;
   });
-}
-
-function buildPostDetailUrl(postId: string): string {
-  const url = new URL(window.location.href);
-  url.search = '';
-  url.hash = `#/post/${encodeURIComponent(postId)}`;
-  return url.toString();
 }
 
 async function copyTextToClipboard(text: string): Promise<boolean> {
@@ -555,7 +544,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
 
 async function sharePostLink(postId: string): Promise<void> {
   if (!postId) return;
-  const url = buildPostDetailUrl(postId);
+  const url = postShareUrl(postId);
   const share = typeof navigator.share === 'function' ? navigator.share.bind(navigator) : null;
   if (share) {
     try {
@@ -573,7 +562,13 @@ async function sharePostLink(postId: string): Promise<void> {
 }
 
 const sessionRecordedPostViews = new Set<string>();
+const pendingPostViewTargets = new Set<Element>();
 let postViewObserver: IntersectionObserver | null = null;
+
+export function releasePostViewTargets(): void {
+  postViewObserver?.disconnect();
+  pendingPostViewTargets.clear();
+}
 
 export { showAppToast };
 
@@ -1891,7 +1886,7 @@ function bindFeedLoadMore(container: HTMLElement): void {
 }
 
 function recordVisiblePostViews(container: HTMLElement | null): void {
-  const cards = Array.from(container?.querySelectorAll<AppDomElement>('.post-card[data-post-id]') || []);
+  const cards = Array.from(container?.querySelectorAll<AppDomElement>('.post-card[data-post-id]:not(.post-card-pruned)') || []);
   if (typeof IntersectionObserver === 'undefined') {
     const viewerId = getState('user')?.uid || '';
     cards.forEach(card => recordPostViewOnce(card, viewerId));
@@ -1904,16 +1899,27 @@ function recordVisiblePostViews(container: HTMLElement | null): void {
         if (!entry.isIntersecting || entry.intersectionRatio < 0.4) return;
         const card = entry.target as AppDomElement;
         postViewObserver?.unobserve(card);
-        window.setTimeout(() => recordPostViewOnce(card, getState('user')?.uid || ''), 350);
+        pendingPostViewTargets.delete(card);
+        const viewerId = getState('user')?.uid || '';
+        window.setTimeout(() => {
+          if (card.isConnected && viewerId === (getState('user')?.uid || '')) recordPostViewOnce(card, viewerId);
+        }, 350);
       });
     }, { threshold: [0.4] });
+  }
+
+  for (const target of pendingPostViewTargets) {
+    if (target.isConnected) continue;
+    postViewObserver.unobserve(target);
+    pendingPostViewTargets.delete(target);
   }
 
   cards.forEach(card => {
     const postId = card.dataset.postId;
     if (!postId || card.dataset.viewRecorded === 'true' || sessionRecordedPostViews.has(postId)) return;
     card.dataset.viewRecorded = 'true';
-    postViewObserver?.observe(card);
+    pendingPostViewTargets.add(card);
+    postViewObserver.observe(card);
   });
 }
 
@@ -2440,7 +2446,7 @@ async function handleRepostToggle(btn: AppDomElement): Promise<void> {
   }
 }
 
-type PostActionMenuItem = { action: string; icon: string; label: string };
+type PostActionMenuItem = { action: string; icon: Parameters<typeof materialSymbol>[0]; label: string };
 type ManagedPostActionMenu = HTMLElement & { closePostActionMenu?: () => void };
 
 function closePostActionMenus(): void {
@@ -2472,7 +2478,7 @@ function openPostActionMenu(
   menu.style.top = `${Math.min(window.innerHeight - estimatedHeight - 10, rect.bottom + 8)}px`;
   menu.innerHTML = items.map(item => `
     <button type="button" role="menuitem" data-post-menu-action="${escapeHtml(item.action)}">
-      <span aria-hidden="true">${escapeHtml(item.icon)}</span>${escapeHtml(item.label)}
+      ${materialSymbol(item.icon)}${escapeHtml(item.label)}
     </button>
   `).join('');
   anchorBtn.setAttribute('aria-expanded', 'true');
@@ -2525,10 +2531,10 @@ function openRepostActionMenu(anchorBtn: AppDomElement): void {
   openPostActionMenu(anchorBtn, 'repost-action-menu', [
     {
       action: reposted ? 'undo-repost' : 'repost',
-      icon: reposted ? '↩' : '↪',
+      icon: 'repeat',
       label: reposted ? t('リポストを取り消す') : t('リポスト'),
     },
-    { action: 'quote', icon: '✎', label: t('引用する') },
+    { action: 'quote', icon: 'chat_bubble', label: t('引用する') },
   ], async action => {
     if (action === 'quote') {
       await openQuoteRepostModal(postId);
@@ -2542,14 +2548,14 @@ function openShareActionMenu(anchorBtn: AppDomElement): void {
   const postId = anchorBtn.dataset.postId || '';
   if (!postId) return;
   openPostActionMenu(anchorBtn, 'share-action-menu', [
-    { action: 'share', icon: '↗', label: t('共有') },
-    { action: 'copy', icon: '🔗', label: t('リンクをコピー') },
+    { action: 'share', icon: 'share', label: t('共有') },
+    { action: 'copy', icon: 'link', label: t('リンクをコピー') },
   ], async action => {
     if (action === 'share') {
       await sharePostLink(postId);
       return;
     }
-    if (await copyTextToClipboard(buildPostDetailUrl(postId))) showAppToast(t('投稿リンクをコピーしました'), 'success');
+    if (await copyTextToClipboard(postShareUrl(postId))) showAppToast(t('投稿リンクをコピーしました'), 'success');
     else showAppToast(t('投稿リンクをコピーできませんでした'), 'error');
   });
 }
@@ -2582,11 +2588,38 @@ async function openLikesModal(postId: string): Promise<void> {
     body.innerHTML = renderEmptyState(t('読み込みに失敗しました'), '😵');
   }
 }
+function setupAskAiButtons(container: HTMLElement): void {
+  container.querySelectorAll<HTMLButtonElement>('[data-action="ask-ai"]').forEach(button => {
+    button.hidden = false;
+    button.parentElement?.classList.add('has-ask-ai');
+    button.setAttribute('aria-hidden', 'false');
+    if (button.dataset.askAiBound === 'true') return;
+    button.dataset.askAiBound = 'true';
+    button.addEventListener('click', async event => {
+      event.preventDefault();
+      event.stopPropagation();
+      const postId = button.dataset.postId;
+      if (!postId || button.disabled) return;
+      button.disabled = true;
+      try {
+        const { openAskAiDialog } = await import('../askAi.ts');
+        if (!button.isConnected) return;
+        const hasImages = Boolean(button.closest('.post-card')?.querySelector('[data-action="open-image"]'));
+        await openAskAiDialog(postId, hasImages);
+      } catch {
+        if (button.isConnected) showAppToast(t('Ask AIを利用できませんでした。'), 'error');
+      } finally {
+        button.disabled = false;
+      }
+    });
+  });
+}
+
 export function setupPostEventListeners(container: HTMLElement | null): void {
   if (!container) return;
   bindCommentMedia(container);
   bindPostMediaImageResolver();
-  void setupAskAiButtons(container);
+  setupAskAiButtons(container);
   container.querySelectorAll<AppDomElement>('.post-video, .post-video video, [data-no-open]').forEach(el => {
     el.addEventListener('click', (e) => {
       const target = e.target;
@@ -2679,16 +2712,16 @@ export function setupPostEventListeners(container: HTMLElement | null): void {
       const wasBookmarked = btn.classList.contains('bookmarked');
       btn.disabled = true;
       btn.classList.toggle('bookmarked', !wasBookmarked);
-      btn.querySelector<AppDomElement>('.action-icon').textContent = wasBookmarked ? '📑' : '🔖';
+      btn.setAttribute('aria-pressed', String(!wasBookmarked));
       btn.querySelector<AppDomElement>('.action-label').textContent = wasBookmarked ? t('ブックマーク') : t('ブックマーク済み');
       try {
         const result = await toggleBookmark(btn.dataset.postId, currentUser.uid);
         btn.classList.toggle('bookmarked', result.bookmarked);
-        btn.querySelector<AppDomElement>('.action-icon').textContent = result.bookmarked ? '🔖' : '📑';
+        btn.setAttribute('aria-pressed', String(result.bookmarked));
         btn.querySelector<AppDomElement>('.action-label').textContent = result.bookmarked ? t('ブックマーク済み') : t('ブックマーク');
       } catch (error) {
         btn.classList.toggle('bookmarked', wasBookmarked);
-        btn.querySelector<AppDomElement>('.action-icon').textContent = wasBookmarked ? '🔖' : '📑';
+        btn.setAttribute('aria-pressed', String(wasBookmarked));
         btn.querySelector<AppDomElement>('.action-label').textContent = wasBookmarked ? t('ブックマーク済み') : t('ブックマーク');
         showAppToast(`${t('ブックマークに失敗しました')}: ${getFirebaseErrorMessage(error)}`, 'error');
       } finally {
@@ -2882,7 +2915,9 @@ export async function openEditPostModal(postId: string): Promise<void> {
   const scheduledValue = scheduled ? new Date(scheduled.getTime() - scheduled.getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '';
   const currentContentKind = getPostContentKind(post);
   const pendingPublication = post.publishedAt === null || Boolean(scheduled && scheduled.getTime() > Date.now());
-  const aiConsent = pendingPublication ? null : await getPostAiConsent(postId).catch((): null => null);
+  const aiConsent = pendingPublication ? null : await import('../askAi.ts')
+    .then(({ getPostAiConsent }) => getPostAiConsent(postId))
+    .catch((): null => null);
   const aiConsentDisabled = !aiConsent || aiConsent.globalDisabled;
   document.body.insertAdjacentHTML('beforeend', `
     <div class="modal-overlay" id="${modalId}" role="dialog" aria-modal="true">
@@ -2964,6 +2999,7 @@ export async function openEditPostModal(postId: string): Promise<void> {
       });
       const aiConsentToggle = getEl('edit-post-ai-consent-toggle') as HTMLInputElement | null;
       if (aiConsent && !aiConsent.globalDisabled && aiConsentToggle && !aiConsentToggle.disabled) {
+        const { setPostAiConsent } = await import('../askAi.ts');
         await setPostAiConsent(postId, aiConsentToggle.checked);
       }
       showAppToast(t('投稿を更新しました'), 'success');
@@ -3008,7 +3044,7 @@ async function openQuoteRepostModal(postId: string, commentId = ''): Promise<voi
           <div class="quote-repost-toolbar">
             <div class="quote-repost-media-actions">
               <input type="file" id="quote-repost-image-file" multiple style="display:none">
-              <button class="create-post-option quote-repost-media-btn" id="quote-repost-add-image" type="button" aria-label="${t('画像を添付')}">📷 <span>${t('画像')}</span></button>
+              <button class="create-post-option quote-repost-media-btn" id="quote-repost-add-image" type="button" aria-label="${t('画像を添付')}">${materialSymbol('image')} <span>${t('画像')}</span></button>
               <input type="file" id="quote-repost-video-file" style="display:none">
               <button class="create-post-option quote-repost-media-btn" id="quote-repost-add-video" type="button" aria-label="${t('動画を添付')}">🎬 <span>${t('動画')}</span></button>
             </div>
@@ -3017,7 +3053,7 @@ async function openQuoteRepostModal(postId: string, commentId = ''): Promise<voi
           <div id="quote-repost-image-previews" class="post-image-previews quote-repost-attachments"></div>
           <div id="quote-repost-video-preview" class="post-video-preview quote-repost-video-preview hidden">
             <video id="quote-repost-video-preview-video" controls preload="none" playsinline></video>
-            <button class="preview-remove-btn" id="quote-repost-video-remove" type="button">✕</button>
+            <button class="preview-remove-btn" id="quote-repost-video-remove" type="button" aria-label="${t('削除')}">${materialSymbol('close')}</button>
           </div>
           <label class="form-label">${t('予約')}
             <input type="datetime-local" id="quote-repost-scheduled" class="form-input">
@@ -4177,8 +4213,8 @@ export function setupCommentLikeButtons(container: HTMLElement | null): void {
       const { postId, commentId } = button.dataset;
       if (!viewer || !postId || !commentId) return;
       openPostActionMenu(button, 'comment-repost-actions', [
-        { action: 'repost', icon: '↪', label: 'リポスト／取り消し' },
-        { action: 'quote', icon: '❞', label: t('引用リポスト') },
+        { action: 'repost', icon: 'repeat', label: 'リポスト／取り消し' },
+        { action: 'quote', icon: 'chat_bubble', label: t('引用リポスト') },
       ], async action => {
         if (action === 'quote') return openQuoteRepostModal(postId, commentId);
         button.disabled = true;
