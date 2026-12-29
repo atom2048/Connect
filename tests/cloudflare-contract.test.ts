@@ -54,8 +54,7 @@ describe('Cloudflare canonical identity contract', () => {
     const source = await readFile(new URL('../worker/index.ts', import.meta.url), 'utf8');
     expect(source).toContain('posts\\/[^/]+(?:\\/(?:ask-ai|ai-consent))?$');
     expect(source).toContain("'Access-Control-Allow-Methods': 'GET,POST,PUT,OPTIONS'");
-    expect(source).toContain('return withRouteCors(request, env, await route(request, env), aiRoute, imageUpload);');
-    expect(source).toContain("if (aiRoute) headers.set('Access-Control-Allow-Credentials', 'true');");
+    expect(source).toContain('return withAiCors(request, env, await route(request, env));');
   });
 
   it('joins current profiles for every post query and scopes profile search by author ID', async () => {
