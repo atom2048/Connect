@@ -1,3 +1,4 @@
+import { showAppToast } from '../appToast.ts';
 import { deleteDraftMedia, readDraftMedia, saveDraftMedia } from '../postDraftMedia.ts';
 import { bindCommentComposer } from '../commentComposer.ts';
 import { getState, setState } from '../state.ts';
@@ -39,7 +40,7 @@ import {
 } from '../components.ts';
 import { auth, db } from '../firebase.ts';
 import { bindVideoLongPress } from '../videoLongPress.ts';
-import { armModalClickShield, chooseDraftAction, isBackdropDismiss } from '../modalInteractions.ts';
+import { armModalClickShield, chooseAppAction, chooseDraftAction, confirmAppAction, isBackdropDismiss } from '../modalInteractions.ts';
 import { doc, getDoc, collection, updateDoc, serverTimestamp } from 'firebase/firestore';
 import type { DocumentSnapshot } from 'firebase/firestore';
 import QRCode from 'qrcode';
@@ -53,8 +54,6 @@ import { getActiveStartupTraceSession } from '../startupTrace.ts';
 
 
 type AppDomElement = HTMLElement & HTMLButtonElement & HTMLInputElement & HTMLTextAreaElement & HTMLImageElement & HTMLVideoElement;
-type ToastType = 'info' | 'success' | 'error' | 'warning';
-type ToastAction = { label: string; onClick?: () => void } | null;
 type MentionRange = { query: string; start: number; end: number };
 type RenderProfile = Parameters<typeof createAvatarHTML>[0];
 type RenderPostInput = Parameters<typeof renderPostCard>[0];
@@ -327,7 +326,7 @@ function validateUploadFile(file: File | null | undefined, inputEl: HTMLInputEle
   if (file.size > limit) {
     const label = isVideo ? '動画' : (isImage ? '画像' : 'ファイル');
     const mb = Math.floor(limit / MB);
-    alert(`${label}は${mb}MB以下にしてください`);
+    showAppToast(`${label}は${mb}MB以下にしてください`, 'error');
     if (inputEl) inputEl.value = '';
     return false;
   }
@@ -576,22 +575,7 @@ async function sharePostLink(postId: string): Promise<void> {
 const sessionRecordedPostViews = new Set<string>();
 let postViewObserver: IntersectionObserver | null = null;
 
-export function showAppToast(message: string, type: ToastType = 'info', action: ToastAction = null): void {
-  const toast = document.createElement('div');
-  toast.className = `app-toast app-toast-${type}`;
-  toast.innerHTML = `
-    <span>${escapeHtml(message)}</span>
-    ${action ? `<button class="app-toast-action">${escapeHtml(action.label)}</button>` : ''}
-  `;
-  if (action) {
-    toast.querySelector<AppDomElement>('.app-toast-action')?.addEventListener('click', () => {
-      action.onClick?.();
-      toast.remove();
-    });
-  }
-  document.body.appendChild(toast);
-  setTimeout(() => toast.remove(), action ? 9000 : 3500);
-}
+export { showAppToast };
 
 function getSeenFeedPostIds(userId: string): string[] {
   try {
@@ -1522,7 +1506,7 @@ export async function openStoryViewer(authorId: string, storyGroups: StoryGroupV
     });
 
     getEl('story-delete')?.addEventListener('click', async () => {
-      if (!confirm(t('このストーリーを削除してもよろしいですか？'))) return;
+      if (!await confirmAppAction(t('このストーリーを削除してもよろしいですか？'))) return;
       await deleteStory(story.id, currentUser.uid);
       showAppToast(t('ストーリーを削除しました'), 'success');
       group.stories.splice(index, 1);
@@ -2723,7 +2707,7 @@ export function setupPostEventListeners(container: HTMLElement | null): void {
 
   container.querySelectorAll<AppDomElement>('[data-action="delete-post"]').forEach(btn => {
     btn.addEventListener('click', async () => {
-      if (!confirm(t('この投稿を削除してもよろしいですか？'))) return;
+      if (!await confirmAppAction(t('この投稿を削除してもよろしいですか？'))) return;
       const postId = btn.dataset.postId;
       await deletePost(postId);
       const card = btn.closest('.post-card');
@@ -2784,10 +2768,14 @@ export function setupPostEventListeners(container: HTMLElement | null): void {
       event.stopPropagation();
       const currentUser = auth.currentUser;
       if (!currentUser) { showAppToast(t('ログインが必要です'), 'error'); return; }
-      const answer = window.prompt('報告理由を選んでください：\n1. スパム\n2. 嫌がらせ\n3. 違法コンテンツ\n4. その他', '1');
-      if (answer === null) return;
-      const reason = ({ '1': 'spam', '2': 'harassment', '3': 'illegal', '4': 'other' } as Record<string, string>)[answer.trim()];
-      if (!reason) { showAppToast('1〜4の番号を入力してください', 'error'); return; }
+      const reason = await chooseAppAction('報告理由を選んでください', [
+        { value: 'cancel', label: t('キャンセル') },
+        { value: 'spam', label: 'スパム' },
+        { value: 'harassment', label: '嫌がらせ' },
+        { value: 'illegal', label: '違法コンテンツ' },
+        { value: 'other', label: 'その他' },
+      ], 'cancel');
+      if (reason === 'cancel') return;
       btn.disabled = true;
       try {
         const response = await fetch(`/api/posts/${encodeURIComponent(btn.dataset.postId || '')}/report`, {
@@ -3799,7 +3787,7 @@ function setupPostCreation() {
       if (!file) return;
       await sniffAttachmentMimeType(file);
       if (!resolveAttachmentMimeType(file).startsWith('video/')) {
-        alert(t('動画ファイルを選択してください'));
+        showAppToast(t('動画ファイルを選択してください'), 'error');
         videoFileInput.value = '';
         return;
       }
@@ -4323,7 +4311,7 @@ export function setupCommentDeleteButtons(container: HTMLElement | null, onDelet
       if (!currentUser) return;
       const commentId = btn.dataset.commentId;
       if (!commentId) return;
-      if (!confirm(t('このコメントを削除しますか？'))) return;
+      if (!await confirmAppAction(t('このコメントを削除しますか？'))) return;
       btn.disabled = true;
       try {
         await deleteComment(commentId, currentUser.uid);
@@ -4333,7 +4321,7 @@ export function setupCommentDeleteButtons(container: HTMLElement | null, onDelet
           btn.closest('.comment-thread')?.remove();
         }
       } catch (error) {
-        alert(t('コメント削除に失敗しました') + ': ' + getFirebaseErrorMessage(error));
+        showAppToast(t('コメント削除に失敗しました') + ': ' + getFirebaseErrorMessage(error), 'error');
       } finally {
         if (document.body.contains(btn)) btn.disabled = false;
       }

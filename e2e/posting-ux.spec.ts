@@ -297,3 +297,38 @@ test('runs bounded WebP conversions in real workers and keeps each result with i
   expect(results.parallelWorkerCount).toBe(2);
   expect(results.images).toEqual([[1200, 900, 'image/webp'], [1800, 900, 'image/webp'], [1500, 900, 'image/webp']]);
 });
+
+
+test('uses Connect dialogs and toast actions for confirmation, cancellation and retry', async ({ page }) => {
+  await page.route('**/api/test/bootstrap', route => route.fulfill({ json: { profile: null, posts: [] } }));
+  await page.goto('/tests/browser/');
+  await page.evaluate(async () => {
+    const { confirmAppAction } = await import('/src/modalInteractions.ts');
+    const { showAppToast } = await import('/src/appToast.ts');
+    const trigger = document.createElement('button');
+    trigger.textContent = '消去を確認';
+    const result = document.createElement('output');
+    result.id = 'confirmation-result';
+    trigger.addEventListener('click', async () => {
+      result.textContent = await confirmAppAction('この項目を削除しますか？', '削除') ? 'confirmed' : 'cancelled';
+      if (result.textContent === 'confirmed') showAppToast('操作を再試行できます', 'error', {
+        label: '再試行', onClick: () => { result.textContent = 'retried'; },
+      });
+    });
+    document.body.append(trigger, result);
+  });
+  const trigger = page.getByRole('button', { name: '消去を確認' });
+  const dialog = page.getByRole('dialog', { name: 'この項目を削除しますか？' });
+  await trigger.click();
+  await expect(dialog.getByRole('button', { name: 'キャンセル' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#confirmation-result')).toHaveText('cancelled');
+  await expect(dialog).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await trigger.click();
+  await dialog.getByRole('button', { name: '削除' }).click();
+  await expect(page.locator('#confirmation-result')).toHaveText('confirmed');
+  await page.getByRole('button', { name: '再試行' }).click();
+  await expect(page.locator('#confirmation-result')).toHaveText('retried');
+  await expect(page.locator('.app-toast')).toHaveCount(0);
+});

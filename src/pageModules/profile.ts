@@ -1,6 +1,7 @@
+import { showAppToast } from '../appToast.ts';
 import { buildExploreRouteHash } from '../exploreRouteState.ts';
 import { openEditPostModal } from './home.ts';
-import { chooseDraftAction } from '../modalInteractions.ts';
+import { chooseDraftAction, confirmAppAction } from '../modalInteractions.ts';
 import { getState, setState, toggleTheme } from '../state.ts';
 import { attachmentDisplayURL } from '../attachments.ts';
 import { escapeHtml, formatTime, formatRelativeTime, getFirebaseErrorMessage, isIndexError, getFirestoreIndexUrl, normalizeProfileBio } from '../utils.ts';
@@ -52,7 +53,6 @@ import {
   openStoryViewer,
   readPostDrafts,
   setupPostEventListeners,
-  showAppToast,
 } from './home.ts';
 
 
@@ -209,7 +209,7 @@ function validateUploadFile(file: File | null | undefined, inputEl: HTMLInputEle
   if (file.size > limit) {
     const label = isVideo ? '動画' : (isImage ? '画像' : 'ファイル');
     const mb = Math.floor(limit / MB);
-    alert(`${label}は${mb}MB以下にしてください`);
+    showAppToast(`${label}は${mb}MB以下にしてください`, 'error');
     if (inputEl) inputEl.value = '';
     return false;
   }
@@ -490,7 +490,7 @@ export async function renderProfilePage(params: ProfilePageParams = {}): Promise
   const removeBtn = getElementById<HTMLButtonElement>('btn-remove-friend');
   if (removeBtn) {
     removeBtn.addEventListener('click', async () => {
-      if (!confirm(t('友達を解除しますか？'))) return;
+      if (!await confirmAppAction(t('友達を解除しますか？'))) return;
       await removeFriend(currentUser.uid, targetUid);
       removeBtn.textContent = t('解除しました');
       removeBtn.disabled = true;
@@ -904,7 +904,7 @@ export async function renderSettingsPage() {
   document.getElementById('settings-theme')?.addEventListener('click', toggleTheme);
   document.getElementById('settings-logout')?.addEventListener('click', async () => {
     const button = document.getElementById('settings-logout') as HTMLButtonElement | null;
-    if (!button || button.disabled || !window.confirm(t('ログアウトしますか？'))) return;
+    if (!button || button.disabled || !await confirmAppAction(t('ログアウトしますか？'), t('ログアウト'))) return;
     button.disabled = true;
     try {
       await logout();
@@ -1388,12 +1388,12 @@ function openEditProfileModal(profile: EditableProfile): void {
       const file = photoFileInput.files?.[0];
       if (!file) return;
       if (!['image/avif', 'image/jpeg', 'image/png', 'image/webp'].includes(file.type.toLowerCase())) {
-        alert('JPEG、PNG、WebP、AVIF形式の画像を選んでください');
+        showAppToast('JPEG、PNG、WebP、AVIF形式の画像を選んでください', 'error');
         photoFileInput.value = '';
         return;
       }
       if (file.size > 5 * 1024 * 1024) {
-        alert(t('画像は5MB以下にしてください'));
+        showAppToast(t('画像は5MB以下にしてください'), 'error');
         photoFileInput.value = '';
         return;
       }
@@ -1428,12 +1428,12 @@ function openEditProfileModal(profile: EditableProfile): void {
       const file = coverFileInput.files?.[0];
       if (!file) return;
       if (!['image/avif', 'image/jpeg', 'image/png', 'image/webp'].includes(file.type.toLowerCase())) {
-        alert('JPEG、PNG、WebP、AVIF形式の画像を選んでください');
+        showAppToast('JPEG、PNG、WebP、AVIF形式の画像を選んでください', 'error');
         coverFileInput.value = '';
         return;
       }
       if (file.size > 5 * 1024 * 1024) {
-        alert(t('画像は5MB以下にしてください'));
+        showAppToast(t('画像は5MB以下にしてください'), 'error');
         coverFileInput.value = '';
         return;
       }

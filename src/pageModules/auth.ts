@@ -1,3 +1,4 @@
+import { showAppToast } from '../appToast.ts';
 import { getState, setState } from '../state.ts';
 import { escapeHtml, formatTime, formatRelativeTime, getFirebaseErrorMessage, isIndexError, getFirestoreIndexUrl } from '../utils.ts';
 import { t } from '../i18n.ts';
@@ -112,7 +113,7 @@ function validateUploadFile(file: File | null | undefined, inputEl: HTMLInputEle
   if (file.size > limit) {
     const label = isVideo ? '動画' : (isImage ? '画像' : 'ファイル');
     const mb = Math.floor(limit / MB);
-    alert(`${label}は${mb}MB以下にしてください`);
+    showAppToast(`${label}は${mb}MB以下にしてください`, 'error');
     if (inputEl) inputEl.value = '';
     return false;
   }

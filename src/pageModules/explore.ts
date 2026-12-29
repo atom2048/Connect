@@ -1,3 +1,5 @@
+import { showAppToast } from '../appToast.ts';
+import { confirmAppAction } from '../modalInteractions.ts';
 import { bindCommentComposer } from '../commentComposer.ts';
 import { getState, setState } from '../state.ts';
 import { escapeHtml, formatTime, formatRelativeTime, getFirebaseErrorMessage, isIndexError, getFirestoreIndexUrl } from '../utils.ts';
@@ -41,7 +43,7 @@ import QRCode from 'qrcode';
 import jsQR from 'jsqr';
 import { authorPostQuery, buildExploreRouteHash, parseExploreRouteState, type ExploreRouteState } from '../exploreRouteState.ts';
 import type { Attachment, AuthUser, Comment, Post, TimestampLike, UserProfile } from '../types/domain.ts';
-import { appendSavedComment, showAppToast, setupCommentDeleteButtons, setupCommentEditButtons, setupCommentLikeButtons, setupPostEventListeners } from './home.ts';
+import { appendSavedComment, setupCommentDeleteButtons, setupCommentEditButtons, setupCommentLikeButtons, setupPostEventListeners } from './home.ts';
 import { isSearchReady } from '../searchReadiness.ts';
 
 
@@ -172,7 +174,7 @@ function validateUploadFile(file: File | null | undefined, inputEl: HTMLInputEle
   if (file.size > limit) {
     const label = isVideo ? '動画' : (isImage ? '画像' : 'ファイル');
     const mb = Math.floor(limit / MB);
-    alert(`${label}は${mb}MB以下にしてください`);
+    showAppToast(`${label}は${mb}MB以下にしてください`, 'error');
     if (inputEl) inputEl.value = '';
     return false;
   }
@@ -1136,7 +1138,7 @@ function setupUserListActions(container: HTMLElement): void {
     });
   container.querySelectorAll<HTMLButtonElement>('[data-action="remove-friend"]').forEach(btn => {
     btn.addEventListener('click', async () => {
-      if (!confirm(t('友達を解除しますか？'))) return;
+      if (!await confirmAppAction(t('友達を解除しますか？'))) return;
       const uid = btn.dataset.uid;
       const currentUser = getState('user');
       if (!currentUser || !uid) return;

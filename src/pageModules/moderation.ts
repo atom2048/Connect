@@ -1,3 +1,4 @@
+import { confirmAppAction } from '../modalInteractions.ts';
 import { auth } from '../firebase.ts';
 import { escapeHtml } from '../utils.ts';
 
@@ -192,11 +193,11 @@ export async function renderAdminModerationPage(): Promise<void> {
       if (action === 'delete-post') {
         const reason = card?.querySelector<HTMLSelectElement>('.moderation-reason')?.value || '';
         if (!reason) { status.textContent = '削除理由を選択してください。'; return; }
-        if (!window.confirm(`${reasonLabels[reason] || reason}として投稿を論理削除します。続行しますか？`)) return;
+        if (!await confirmAppAction(`${reasonLabels[reason] || reason}として投稿を論理削除します。続行しますか？`)) return;
         path = `/api/admin/posts/${encodeURIComponent(postId)}`;
         init = { method: 'DELETE', body: JSON.stringify({ reason }) };
       } else {
-        if (!window.confirm('保存したスナップショットから投稿を復旧しますか？')) return;
+        if (!await confirmAppAction('保存したスナップショットから投稿を復旧しますか？', '復旧')) return;
         path = `/api/admin/moderation/posts/${encodeURIComponent(postId)}/restore`;
         init = { method: 'POST', body: JSON.stringify({}) };
       }

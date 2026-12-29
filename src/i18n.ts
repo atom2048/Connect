@@ -129,7 +129,6 @@ const translations: Partial<Record<Locale, TranslationMap>> = {
     '完了！ページを再読み込みします...': 'Done! Reloading page...',
     'サンプルデータを読み込みますか？デモ用の投稿・ユーザー・広告が作成されます。': 'Load sample data? Demo posts, users and ads will be created.',
     'サンプルデータを読み込む': 'Load Sample Data',
-    '読み込み中...': 'Loading...',
     'アンケート': 'Poll',
     'アンケートの質問': 'Poll question',
     '選択肢を追加': 'Add option',

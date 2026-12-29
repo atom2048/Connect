@@ -1,3 +1,5 @@
+import { showAppToast } from '../appToast.ts';
+import { confirmAppAction } from '../modalInteractions.ts';
 import { buildProfileQRUrl, profileIdFromQR } from '../profileQr.ts';
 import { getState, setState } from '../state.ts';
 import { escapeHtml, formatTime, formatRelativeTime, getFirebaseErrorMessage, isIndexError, getFirestoreIndexUrl, normalizeProfileBio } from '../utils.ts';
@@ -178,7 +180,7 @@ function validateUploadFile(file: File | null | undefined, inputEl: HTMLInputEle
   if (file.size > limit) {
     const label = isVideo ? '動画' : (isImage ? '画像' : 'ファイル');
     const mb = Math.floor(limit / MB);
-    alert(`${label}は${mb}MB以下にしてください`);
+    showAppToast(`${label}は${mb}MB以下にしてください`, 'error');
     if (inputEl) inputEl.value = '';
     return false;
   }
@@ -656,7 +658,7 @@ async function loadPendingRequests(uid: string): Promise<void> {
 
     container.querySelectorAll<HTMLButtonElement>('.reject-request-btn').forEach(btn => {
       btn.addEventListener('click', async () => {
-        if (!confirm(t('このリクエストを拒否しますか？'))) return;
+        if (!await confirmAppAction(t('このリクエストを拒否しますか？'))) return;
         const targetUid = btn.dataset.uid;
         if (!targetUid) return;
         await removeFriend(uid, targetUid);

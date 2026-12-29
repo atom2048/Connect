@@ -926,6 +926,7 @@ export function uploadComposerAttachments(
 }
 
 type ComposerPostMedia = { attachments: Attachment[]; imageURLs: string[]; videoURL: string };
+const composerUploads = new WeakMap<File, Map<string, Promise<Attachment>>>();
 
 export async function saveComposerPost<T>(
   authorId: string, requestId: string, images: File[], remoteImages: string[], video: File | null,
@@ -939,18 +940,32 @@ export async function saveComposerPost<T>(
   let lastRetiredMillis = 0;
   while (true) {
     const postId = requestId + '-0';
-    const upload = (file: File, kind: 'image' | 'video', index: number) => {
-      const filename = createPostMediaStoragePath(authorId, file, kind, String(index)).split('/').at(-1);
-      return uploadAttachmentFile(file, 'posts/' + authorId + '/submission/' + postId + '/' + filename);
+    const files = video ? [...images, video] : images;
+    const upload = (file: File, index: number): Promise<Attachment> => {
+      const isVideo = index === images.length;
+      const filename = createPostMediaStoragePath(authorId, file, isVideo ? 'video' : 'image', String(isVideo ? 0 : index)).split('/').at(-1);
+      const key = 'posts/' + authorId + '/submission/' + postId + '/' + filename;
+      let uploaded = composerUploads.get(file);
+      if (!uploaded) {
+        uploaded = new Map<string, Promise<Attachment>>();
+        composerUploads.set(file, uploaded);
+      }
+      const cached = uploaded.get(key);
+      if (cached) return cached;
+      const task = uploadAttachmentFile(file, key).catch(error => {
+        uploaded.delete(key);
+        throw error;
+      });
+      uploaded.set(key, task);
+      return task;
     };
     // A simultaneous submission may already be using these keys. The server sweep
     // checks both post collections before deleting failed or abandoned uploads.
-    const attachments = await uploadAttachmentsInOrder(images, (file, index) => upload(file, 'image', index), async () => {});
-    const imageURLs = [...attachments.map(attachment => attachment.url), ...remoteImages];
-    const videoAttachment = video ? await upload(video, 'video', 0) : null;
-    if (videoAttachment) attachments.push(videoAttachment);
+    const attachments = await uploadAttachmentsInOrder(files, upload, async () => {});
+    const imageURLs = [...attachments.slice(0, images.length).map(attachment => attachment.url), ...remoteImages];
+    const videoURL = video ? attachments.at(-1)?.url || '' : '';
     try {
-      return await write(requestId, { attachments, imageURLs, videoURL: videoAttachment?.url || '' });
+      return await write(requestId, { attachments, imageURLs, videoURL });
     } catch (error) {
       if ((error as { code?: string })?.code !== 'permission-denied' || auth.currentUser?.uid !== authorId) throw error;
       const marker = await getDocFromServer(doc(db, 'users', authorId, 'retiredPostMedia', postId)).catch((): null => null);
