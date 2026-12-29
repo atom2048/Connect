@@ -1,4 +1,5 @@
 import { getViewer } from './auth';
+import { configuredOrigins } from './origins';
 import {
   all,
   createQueryContext,
@@ -54,22 +55,18 @@ type ImportRecord = Record<string, unknown>;
 const AI_CORS_PATH = /^\/api\/(?:ai\/|posts\/[^/]+(?:\/(?:ask-ai|ai-consent))?$|profiles\/[^/]+(?:\/ask-ai)?$|admin\/ai\/sync-post\/[^/]+$)/;
 
 function allowedCorsOrigin(request: Request, env: Env): string | null {
-  const raw = request.headers.get('origin');
-  if (!raw || raw === 'null') return null;
-  try {
-    const origin = new URL(raw).origin;
-    const allowed = (env.CONNECT_ALLOWED_ORIGINS || '').split(',').map((value) => value.trim()).filter(Boolean).map((value) => new URL(value).origin);
-    return allowed.includes(origin) ? origin : null;
-  } catch { return null; }
+  const origin = request.headers.get('origin');
+  return origin && configuredOrigins(env.CONNECT_ALLOWED_ORIGINS).includes(origin) ? origin : null;
 }
 
 function withAiCors(request: Request, env: Env, response: Response): Response {
   if (!AI_CORS_PATH.test(new URL(request.url).pathname)) return response;
   const origin = allowedCorsOrigin(request, env);
-  if (!origin) return response;
   const headers = new Headers(response.headers);
-  headers.set('Access-Control-Allow-Origin', origin);
-  headers.set('Access-Control-Allow-Credentials', 'true');
+  if (origin) {
+    headers.set('Access-Control-Allow-Origin', origin);
+    headers.set('Access-Control-Allow-Credentials', 'true');
+  }
   headers.append('Vary', 'Origin');
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }

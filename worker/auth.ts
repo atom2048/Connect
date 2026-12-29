@@ -3,6 +3,7 @@ import type { Auth } from 'better-auth';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import type { Env, Viewer } from './types';
 import { viewerFromSession } from './lib';
+import { configuredOrigins } from './origins';
 
 const FIREBASE_JWKS = createRemoteJWKSet(new URL('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com'));
 
@@ -16,8 +17,12 @@ async function viewerFromFirebaseBearer(env: Env, request: Request): Promise<Vie
     const { payload } = await jwtVerify(token, FIREBASE_JWKS, {
       audience: projectId,
       issuer: `https://securetoken.google.com/${projectId}`,
+      algorithms: ['RS256'],
+      requiredClaims: ['exp', 'iat', 'sub', 'auth_time'],
     });
-    if (!payload.sub) return null;
+    const nowSeconds = Date.now() / 1000;
+    if (!payload.sub || payload.sub.length > 128 || typeof payload.iat !== 'number' || payload.iat > nowSeconds) return null;
+    if (typeof payload.auth_time !== 'number' || payload.auth_time > nowSeconds) return null;
     return {
       id: payload.sub,
       name: typeof payload.name === 'string' ? payload.name : (typeof payload.email === 'string' ? payload.email.split('@')[0] : 'Connect user'),
@@ -32,11 +37,6 @@ async function viewerFromFirebaseBearer(env: Env, request: Request): Promise<Vie
 
 export function createAuth(env: Env, request: Request): Auth<any> {
   const origin = new URL(request.url).origin;
-  const configuredOrigins = (env.CONNECT_ALLOWED_ORIGINS || '')
-    .split(',')
-    .map((value) => value.trim())
-    .filter(Boolean)
-    .map((value) => new URL(value).origin);
   const publicOrigin = env.BETTER_AUTH_URL ? new URL(env.BETTER_AUTH_URL).origin : origin;
   return betterAuth({
     database: env.DB as D1Database,
@@ -47,7 +47,7 @@ export function createAuth(env: Env, request: Request): Auth<any> {
     secret: env.BETTER_AUTH_SECRET as string,
     baseURL: publicOrigin,
     basePath: '/api/auth',
-    trustedOrigins: [...new Set([origin, publicOrigin, ...configuredOrigins])],
+    trustedOrigins: [...new Set([origin, publicOrigin, ...configuredOrigins(env.CONNECT_ALLOWED_ORIGINS)])],
     emailAndPassword: { enabled: true, minPasswordLength: 8 },
     advanced: { useSecureCookies: new URL(publicOrigin).protocol === 'https:' },
   });
