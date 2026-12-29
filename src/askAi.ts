@@ -1,6 +1,6 @@
 import { auth } from './firebase.ts';
 
-const AI_WORKER_BASE = 'https://connect-social-standalone.quest-live.workers.dev';
+import { CONNECT_WORKER_ORIGIN as AI_WORKER_BASE } from './config.ts';
 
 type AiStatus = {
   visible: boolean;
