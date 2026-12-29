@@ -63,19 +63,13 @@ function allowedCorsOrigin(request: Request, env: Env): string | null {
   } catch { return null; }
 }
 
-function isDirectPostImageUpload(url: URL): boolean {
-  if (url.search || !url.pathname.startsWith('/media/')) return false;
-  const key = url.pathname.slice('/media/'.length);
-  return Boolean(parseManagedPostMediaKey(key) && /\/image_\d+\.[a-z0-9]{1,10}$/.test(key));
-}
-
-function withRouteCors(request: Request, env: Env, response: Response, aiRoute: boolean, imageUpload: boolean): Response {
-  if (!aiRoute && !(imageUpload && request.method === 'PUT')) return response;
+function withAiCors(request: Request, env: Env, response: Response): Response {
+  if (!AI_CORS_PATH.test(new URL(request.url).pathname)) return response;
   const origin = allowedCorsOrigin(request, env);
   if (!origin) return response;
   const headers = new Headers(response.headers);
   headers.set('Access-Control-Allow-Origin', origin);
-  if (aiRoute) headers.set('Access-Control-Allow-Credentials', 'true');
+  headers.set('Access-Control-Allow-Credentials', 'true');
   headers.append('Vary', 'Origin');
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
@@ -1892,21 +1886,8 @@ async function route(request: Request, env: Env): Promise<Response> {
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    const url = new URL(request.url);
-    const aiRoute = AI_CORS_PATH.test(url.pathname);
-    const imageUpload = isDirectPostImageUpload(url);
-    if (request.method === 'OPTIONS' && imageUpload) {
-      const origin = allowedCorsOrigin(request, env);
-      if (!origin || request.headers.get('Access-Control-Request-Method') !== 'PUT') return error('origin_not_allowed', 403);
-      return new Response(null, { status: 204, headers: {
-        'Access-Control-Allow-Origin': origin,
-        'Access-Control-Allow-Methods': 'PUT',
-        'Access-Control-Allow-Headers': 'Authorization,Content-Type',
-        'Access-Control-Max-Age': '600',
-        'Vary': 'Origin, Access-Control-Request-Method, Access-Control-Request-Headers',
-      } });
-    }
-    if (request.method === 'OPTIONS' && aiRoute) {
+    const path = new URL(request.url).pathname;
+    if (request.method === 'OPTIONS' && AI_CORS_PATH.test(path)) {
       const origin = allowedCorsOrigin(request, env);
       if (!origin) return error('origin_not_allowed', 403);
       return new Response(null, { status: 204, headers: {
@@ -1918,14 +1899,14 @@ export default {
         'Vary': 'Origin',
       } });
     }
-    try { return withRouteCors(request, env, await route(request, env), aiRoute, imageUpload); }
+    try { return withAiCors(request, env, await route(request, env)); }
     catch (cause) {
       console.error('connect_request_failed', { name: cause instanceof Error ? cause.name : 'UnknownError', message: cause instanceof Error ? cause.message.slice(0, 160) : 'unknown' });
       // Keep the direct Worker response readable to the browser even when the
       // route itself throws. Without CORS here the frontend treats the error as
       // a network failure and replays the request through the Vercel rewrite.
       // That can duplicate a generation attempt after a late failure.
-      return withRouteCors(request, env, error(cause instanceof Error && cause.message === 'invalid_json' ? 'invalid_json' : 'internal_error', 500), aiRoute, imageUpload);
+      return withAiCors(request, env, error(cause instanceof Error && cause.message === 'invalid_json' ? 'invalid_json' : 'internal_error', 500));
     }
   },
   async queue(batch: MessageBatch<unknown>, env: Env): Promise<void> {

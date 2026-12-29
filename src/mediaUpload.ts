@@ -1,4 +1,3 @@
-import { CONNECT_PRODUCTION_ORIGIN, CONNECT_WORKER_ORIGIN } from './config.ts';
 import { resolveAttachmentMimeType } from './attachments.ts';
 
 export type UploadableMediaFile = Blob & { type?: string; name?: string };
@@ -10,14 +9,6 @@ const R2_MULTIPART_PARALLEL_PARTS = 3;
 
 export function mediaEndpoint(path: string): string {
   return '/media/' + path.split('/').map((segment) => encodeURIComponent(segment)).join('/');
-}
-
-export function postMediaUploadEndpoint(path: string, size: number, origin: string): string {
-  const endpoint = mediaEndpoint(path);
-  const managedOriginal = /^posts\/[A-Za-z0-9_-]{1,160}\/submission\/p-[a-f0-9]{64}(?:-r[1-9][0-9]{0,12})?-0\/image_\d+\.[a-z0-9]{1,10}$/.test(path);
-  return origin === CONNECT_PRODUCTION_ORIGIN && managedOriginal && size >= 512 * 1024 && size <= R2_MULTIPART_THRESHOLD
-    ? CONNECT_WORKER_ORIGIN + endpoint
-    : endpoint;
 }
 
 function xhrMediaRequest<T>(options: {
@@ -101,15 +92,9 @@ export async function uploadPostMediaFile(
   };
 
   if (file.size <= R2_MULTIPART_THRESHOLD) {
-    const upload = (url: string) => xhrMediaRequest<{ key?: unknown; url?: unknown }>({
-      method: 'PUT', url, token, body: file, contentType,
+    const result = await xhrMediaRequest<{ key?: unknown; url?: unknown }>({
+      method: 'PUT', url: endpoint, token, body: file, contentType,
       onProgress: onProgress ? reportProgress : undefined,
-    });
-    const target = postMediaUploadEndpoint(path, file.size, window.location.origin);
-    const result = await upload(target).catch(error => {
-      // Only transport failures retry. Both routes use the same authenticated object key.
-      if (target !== endpoint && error instanceof Error && error.message === 'media_upload_network_error') return upload(endpoint);
-      throw error;
     });
     reportProgress(file.size, file.size);
     return uploadedMediaURL(result, path);
