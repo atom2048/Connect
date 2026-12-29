@@ -162,18 +162,19 @@ export async function upsertImportedPost(ctx: QueryContext, values: unknown[], f
       content_version=posts.content_version + CASE WHEN posts.body IS NOT excluded.body THEN 1 ELSE 0 END,
       access_version=posts.access_version + CASE WHEN posts.visibility IS NOT excluded.visibility OR posts.deleted_at IS NOT excluded.deleted_at THEN 1 ELSE 0 END,
       media_version=posts.media_version + CASE WHEN posts.media_json IS NOT excluded.media_json THEN 1 ELSE 0 END,
-      structure_version=posts.structure_version + CASE WHEN posts.reply_to_post_id IS NOT excluded.reply_to_post_id OR posts.thread_root_id IS NOT excluded.thread_root_id OR posts.quoted_post_id IS NOT excluded.quoted_post_id THEN 1 ELSE 0 END`, [...values, firestoreUpdateTime]);
+      structure_version=posts.structure_version + CASE WHEN posts.reply_to_post_id IS NOT excluded.reply_to_post_id OR posts.thread_root_id IS NOT excluded.thread_root_id OR posts.quoted_post_id IS NOT excluded.quoted_post_id THEN 1 ELSE 0 END
+    WHERE posts.content_source<>'local'`, [...values, firestoreUpdateTime]);
 }
 
 export async function updateImportedPostVisibility(ctx: QueryContext, postId: string, authorId: string, visibility: string): Promise<void> {
   await run(ctx, `UPDATE posts SET visibility=?,access_version=access_version+1,updated_at=?
-    WHERE id=? AND author_id=? AND visibility<>?`, [visibility, now(), postId, authorId, visibility]);
+    WHERE id=? AND author_id=? AND visibility<>? AND content_source<>'local'`, [visibility, now(), postId, authorId, visibility]);
 }
 
 export async function markImportedPostDeleted(ctx: QueryContext, postId: string, authorId: string): Promise<void> {
   const stamp = now();
   await run(ctx, `UPDATE posts SET deleted_at=?,access_version=access_version+1,updated_at=?
-    WHERE id=? AND author_id=? AND deleted_at IS NULL`, [stamp, stamp, postId, authorId]);
+    WHERE id=? AND author_id=? AND deleted_at IS NULL AND content_source<>'local'`, [stamp, stamp, postId, authorId]);
 }
 
 export async function upsertImportedComment(ctx: QueryContext, input: { values: unknown[]; postId: string; authorId: string; createdAt: number }): Promise<void> {
@@ -186,5 +187,5 @@ export async function upsertImportedComment(ctx: QueryContext, input: { values: 
 }
 
 export async function replaceImportedMedia(ctx: QueryContext, postId: string, media: unknown[]): Promise<void> {
-  await run(ctx, 'UPDATE posts SET media_json = ?, media_version = media_version + 1, updated_at = ? WHERE id = ?', [JSON.stringify(media), now(), postId]);
+  await run(ctx, "UPDATE posts SET media_json = ?, media_version = media_version + 1, updated_at = ? WHERE id = ? AND content_source<>'local'", [JSON.stringify(media), now(), postId]);
 }

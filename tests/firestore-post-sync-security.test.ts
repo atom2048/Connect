@@ -11,7 +11,7 @@ const { syncFirebasePost } = await import('../worker/index');
 type SyncOptions = {
   ownerId?: string;
   visibility?: 'public' | 'friends' | 'private';
-  existing?: { author_id: string; visibility: string; firestore_update_time: string | null; media_json?: string | null } | null;
+  existing?: { author_id: string; visibility: string; firestore_update_time: string | null; media_json?: string | null; content_source?: 'local' | 'legacy' | 'firestore' } | null;
   viewAllowed?: boolean;
   globalText?: string;
   globalMedia?: string;
@@ -36,7 +36,7 @@ function makeEnvironment(options: SyncOptions = {}) {
           bind(...values: unknown[]) {
             return {
               async first() {
-                if (sql.includes('SELECT author_id,visibility,firestore_update_time,media_json FROM posts')) return current;
+                if (sql.includes('SELECT author_id,visibility,firestore_update_time,media_json,content_source FROM posts')) return current;
                 if (sql.includes('SELECT 1 AS allowed')) return options.viewAllowed === false ? null : { allowed: 1 };
                 if (sql.includes('SELECT accepted_policy_version,preference_version,text_analysis,media_analysis FROM ai_author_preferences')) {
                   return { accepted_policy_version: 'synthetic-policy', preference_version: 1, text_analysis: options.globalText || 'PUBLIC_ONLY', media_analysis: options.globalMedia || 'PUBLIC_ONLY' };
@@ -115,6 +115,17 @@ function syntheticRequest(withBearer = true): Request {
 afterEach(() => vi.restoreAllMocks());
 
 describe('Firestore post sync authorization and consent', () => {
+  it('never treats a D1-native post as a missing Firestore document', async () => {
+    const { env, writes } = makeEnvironment({ existing: {
+      author_id: 'synthetic-viewer', visibility: 'private', firestore_update_time: null, content_source: 'local',
+    } });
+    const firestore = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 404 }));
+    await expect(syncFirebasePost(syntheticRequest(), env, 'synthetic-post', undefined, undefined, 20, false, true))
+      .resolves.toEqual({ synced: false });
+    expect(firestore).not.toHaveBeenCalled();
+    expect(writes).toEqual([]);
+  });
+
   it.each([
     { name: 'other private post without ACL', visibility: 'private' as const, ownerId: 'synthetic-author', viewAllowed: false },
     { name: 'other limited post without friendship', visibility: 'friends' as const, ownerId: 'synthetic-author', viewAllowed: false },

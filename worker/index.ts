@@ -398,8 +398,12 @@ async function postDetail(request: Request, env: Env, postId: string): Promise<R
   if (!requireDb(env)) return error('database_unavailable', 503);
   const { viewer } = await getViewer(env, request);
   const ctx = createQueryContext(env);
-  let result = await queryPosts(ctx, viewer?.id ?? null, request, env, { cursor: null, limit: 1, postId });
-  let post = result.rows[0];
+  const [initial, source] = await Promise.all([
+    queryPosts(ctx, viewer?.id ?? null, request, env, { cursor: null, limit: 1, postId }),
+    env.DB.prepare('SELECT content_source FROM posts WHERE id=?').bind(postId).first<{ content_source: string }>(),
+  ]);
+  let post = initial.rows[0];
+  const isLocalPost = source?.content_source === 'local';
   // Firestore is still the write path for the legacy client. Mirror a missing
   // row after applying the same viewer ACL so R2 attachments can receive the
   // post-scoped media tickets used by image and video requests.
@@ -408,16 +412,14 @@ async function postDetail(request: Request, env: Env, postId: string): Promise<R
     const value = item as Record<string, unknown>;
     return typeof value.url !== 'string' || !/^\/media\/(posts|migration)\//.test(value.url);
   }));
-  if ((!post || needsMediaRepair) && env.FIREBASE_PROJECT_ID) {
+  if (!isLocalPost && (!post || needsMediaRepair) && env.FIREBASE_PROJECT_ID) {
     const sync = await syncFirebasePost(request, env, postId, undefined, undefined, 20, false, Boolean(needsMediaRepair));
-    result = await queryPosts(ctx, viewer?.id ?? null, request, env, { cursor: null, limit: 1, postId });
+    const result = await queryPosts(ctx, viewer?.id ?? null, request, env, { cursor: null, limit: 1, postId });
     post = result.rows[0];
     if (!post && sync.sourceUnavailable) return error('post_source_unavailable', 503, ctx.reads);
   }
   if (!post) return error('post_not_found', 404, ctx.reads);
-  const origin = await env.DB.prepare('SELECT content_source FROM posts WHERE id=?').bind(postId)
-    .first<{ content_source: string }>();
-  if (origin?.content_source !== 'local') {
+  if (!isLocalPost) {
     const [comments, withMedia] = await Promise.all([
       firebasePostComments(request, env, postId, viewer?.id ?? null),
       addPostMediaTickets(env, post, viewer?.id ?? null),
@@ -1232,6 +1234,8 @@ async function syncAdminFirebasePost(request: Request, env: Env, postId: string)
   const { viewer } = await getViewer(env, request);
   if (!viewer || !(env.AI_ADMIN_USER_IDS || '').split(',').map((value) => value.trim()).includes(viewer.id)) return error('not_found', 404);
   if (!/^[A-Za-z0-9_-]{1,160}$/.test(postId)) return error('post_not_found', 404);
+  const current = await env.DB.prepare('SELECT content_source FROM posts WHERE id=?').bind(postId).first<{ content_source: string }>();
+  if (current?.content_source === 'local') return error('use_d1_post_source', 409);
   const projectId = env.FIREBASE_PROJECT_ID || '';
   const response = await fetch(`https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/(default)/documents/posts/${encodeURIComponent(postId)}`);
   if (!response.ok) return error('post_not_found', 404);
@@ -1302,7 +1306,9 @@ export async function syncFirebasePost(request: Request, env: Env, postId: strin
     console.log(JSON.stringify({ event: 'ai_legacy_post_sync', correlationId, outcome, ...extra }));
   };
   try {
-    const existing = await env.DB.prepare('SELECT author_id,visibility,firestore_update_time,media_json FROM posts WHERE id=? LIMIT 1').bind(postId).first<{ author_id: string; visibility: string; firestore_update_time: string | null; media_json: string | null }>();
+    const existing = await env.DB.prepare('SELECT author_id,visibility,firestore_update_time,media_json,content_source FROM posts WHERE id=? LIMIT 1').bind(postId)
+      .first<{ author_id: string; visibility: string; firestore_update_time: string | null; media_json: string | null; content_source: string }>();
+    if (existing?.content_source === 'local') return { synced: false };
     const { viewer } = await getViewer(env, request);
     const authorization = request.headers.get('authorization') || '';
     const canForwardBearer = Boolean(viewer && /^Bearer\s+\S+$/i.test(authorization));
