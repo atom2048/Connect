@@ -210,11 +210,13 @@ describe('Ask AI deployment invariants', () => {
   });
 
   it('shows Ask AI on every rendered card and delegates generation permission to the Worker', () => {
-    expect(client).toContain('button.hidden = false');
-    expect(client).toContain("button.parentElement?.classList.add('has-ask-ai')");
-    expect(client).not.toContain("status.visible && status.isAdmin && status.authenticated && button.dataset.visibility === 'public'");
-    expect(client).not.toContain("button.dataset.visibility === 'public'");
-    expect(client).not.toContain('button.hidden = !');
+    const postActions = readFileSync(new URL('../src/pageModules/home.ts', import.meta.url), 'utf8');
+    expect(postActions).toContain('button.hidden = false');
+    expect(postActions).toContain("button.parentElement?.classList.add('has-ask-ai')");
+    expect(postActions).not.toContain("status.visible && status.isAdmin && status.authenticated && button.dataset.visibility === 'public'");
+    expect(postActions).not.toContain("button.dataset.visibility === 'public'");
+    expect(postActions).not.toContain('button.hidden = !');
+    expect(postActions).toContain("const { openAskAiDialog } = await import('../askAi.ts')");
     expect(client).toContain("AI_NOT_IN_ROLLOUT: 'このアカウントは現在Ask AIの利用対象外です。'");
     expect(client).toContain('response = await fetch(path');
     expect(client).toContain('Vercel rewrites it to this same Worker');

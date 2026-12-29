@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <meta name="theme-color" content="#f8fafc">
+  <meta name="theme-color" content="#f5f5f7">
   <script>
     (() => {
       const valid = value => value === 'light' || value === 'dark';
@@ -15,34 +15,34 @@
         else if (valid(legacy)) theme = legacy;
       } catch { /* Storage may be unavailable during startup. */ }
       document.documentElement.dataset.theme = theme;
-      document.querySelector('meta[name="theme-color"]').content = theme === 'dark' ? '#0f172a' : '#f8fafc';
+      document.querySelector('meta[name="theme-color"]').content = theme === 'dark' ? '#1d1d1f' : '#f5f5f7';
     })();
   </script>
   <style>
-    html { background-color: var(--bg, #eef2f7); }
-    html[data-theme="dark"] { background-color: var(--bg, #0b1120); }
+    html { background-color: var(--bg, #f5f5f7); }
+    html[data-theme="dark"] { background-color: var(--bg, #1d1d1f); }
   </style>
   <title>Connect｜友人とつながるSNS</title>
 
   <meta name="description" content="Connectは、友人や知人とのつながりを大切にする、シンプルなコミュニケーションプラットフォーム。">
   <meta name="robots" content="noindex, follow">
-  <link rel="canonical" href="https://sns-app-ashen.vercel.app/">
+  <link rel="canonical" href="https://connect.yunedia.com/">
 
   <meta property="og:title" content="Connect｜友人とつながるSNS">
   <meta property="og:description" content="Connectは、友人や知人とのつながりを大切にする、シンプルなコミュニケーションプラットフォーム。">
   <meta property="og:type" content="website">
-  <meta property="og:url" content="https://sns-app-ashen.vercel.app/">
-  <meta property="og:image" content="https://sns-app-ashen.vercel.app/connect-icon.png">
+  <meta property="og:url" content="https://connect.yunedia.com/">
+  <meta property="og:image" content="https://connect.yunedia.com/connect-icon.png">
   <meta property="og:site_name" content="Connect">
   <meta property="og:locale" content="ja_JP">
 
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Connect｜友人とつながるSNS">
   <meta name="twitter:description" content="Connectは、友人や知人とのつながりを大切にする、シンプルなコミュニケーションプラットフォーム。">
-  <meta name="twitter:image" content="https://sns-app-ashen.vercel.app/connect-icon.png">
+  <meta name="twitter:image" content="https://connect.yunedia.com/connect-icon.png">
 
-  <link rel="alternate" hreflang="ja" href="https://sns-app-ashen.vercel.app/">
-  <link rel="alternate" hreflang="en" href="https://sns-app-ashen.vercel.app/?lang=en">
+  <link rel="alternate" hreflang="ja" href="https://connect.yunedia.com/">
+  <link rel="alternate" hreflang="en" href="https://connect.yunedia.com/?lang=en">
 
   <script type="application/ld+json">
   {
@@ -50,7 +50,7 @@
     "@type": "WebSite",
     "name": "Connect",
     "description": "Connectは、友人や知人とのつながりを大切にする、シンプルなコミュニケーションプラットフォーム。",
-    "url": "https://sns-app-ashen.vercel.app/",
+    "url": "https://connect.yunedia.com/",
     "inLanguage": ["ja", "en"]
   }
   </script>

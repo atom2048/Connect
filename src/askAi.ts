@@ -230,7 +230,7 @@ type AskAiDialogOptions = {
 
 let activeAskAiDialogClose: (() => void) | null = null;
 
-async function openAskAiDialog(postId: string, hasImages: boolean, options: AskAiDialogOptions = {}): Promise<void> {
+export async function openAskAiDialog(postId: string, hasImages: boolean, options: AskAiDialogOptions = {}): Promise<void> {
   activeAskAiDialogClose?.();
   document.getElementById('ask-ai-modal')?.remove();
   const endpoint = options.endpoint || `/api/posts/${encodeURIComponent(postId)}/ask-ai`;
@@ -378,30 +378,6 @@ async function openAskAiDialog(postId: string, hasImages: boolean, options: AskA
   question?.focus();
 }
 
-export async function refreshAskAiButtons(container: ParentNode = document): Promise<void> {
-  const buttons = container.querySelectorAll<HTMLButtonElement>('[data-action="ask-ai"]');
-  if (!buttons.length) return;
-  buttons.forEach((button) => {
-    // Display is intentionally independent from account role or rollout. The
-    // Worker remains the only authority for authentication, ACL, and generation
-    // permission after the user submits a question.
-    button.hidden = false;
-    button.parentElement?.classList.add('has-ask-ai');
-    button.setAttribute('aria-hidden', 'false');
-    if (button.dataset.askAiBound === 'true') return;
-    button.dataset.askAiBound = 'true';
-    button.addEventListener('click', (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      const postId = button.dataset.postId;
-      if (!postId) return;
-      const card = button.closest<HTMLElement>('.post-card');
-      const hasImages = Boolean(card?.querySelector('[data-action="open-image"]'));
-      void openAskAiDialog(postId, hasImages);
-    });
-  });
-}
-
 export async function openProfileAskAiDialog(profileId: string, contextPostIds: string[] = []): Promise<void> {
   if (!profileId) return;
   await openAskAiDialog(profileId, false, {
@@ -455,10 +431,6 @@ export async function setPostAiConsent(postId: string, enabled: boolean): Promis
     const payload = await response.json().catch(() => ({})) as Record<string, unknown>;
     throw requestError(payload, response.status);
   }
-}
-
-export async function setupAskAiButtons(container: HTMLElement): Promise<void> {
-  await refreshAskAiButtons(container);
 }
 
 export async function setupAiPreferenceSettings(container: HTMLElement): Promise<void> {

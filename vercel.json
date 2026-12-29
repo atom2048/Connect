@@ -33,8 +33,10 @@
       "headers": [
         { "key": "X-Content-Type-Options", "value": "nosniff" },
         { "key": "X-Frame-Options", "value": "DENY" },
-        { "key": "X-XSS-Protection", "value": "1; mode=block" },
-        { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" }
+        { "key": "X-XSS-Protection", "value": "0" },
+        { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },
+        { "key": "Permissions-Policy", "value": "geolocation=(), payment=(), usb=()" },
+        { "key": "Content-Security-Policy-Report-Only", "value": "base-uri 'self'; object-src 'none'; script-src 'self' 'sha256-mSdkxCLdzDs0zmNZa/FJUQ4z9Y7p0U8rcHY+8UDi6+I=' 'sha256-xjAmqlk8N40DZvbH0yXX8Upcad3MS4VwhS4GEbetmQA=' https://www.google.com https://www.gstatic.com https://www.recaptcha.net" }
       ]
     }
   ]

@@ -1,4 +1,5 @@
 import { escapeHtml, formatTime, formatRelativeTime, getInitials, generateAvatarColor, truncateText } from './utils.ts';
+import { materialSymbol } from './materialSymbols.ts';
 import { getState } from './state.ts';
 import { getPostContentKind } from './contentKinds.ts';
 import { t } from './i18n.ts';
@@ -352,27 +353,27 @@ export function renderPostCard(post: RenderPost, author: Partial<UserProfile> | 
 
       <div class="post-actions has-ask-ai has-share-menu">
         <button type="button" class="post-action-btn ${liked ? 'liked' : ''}" data-action="like" data-post-id="${post.id || ''}" aria-label="${liked ? t('いいね済み') : t('いいね')}" aria-pressed="${liked ? 'true' : 'false'}" aria-busy="false">
-          <span class="action-icon" aria-hidden="true">${liked ? '❤️' : '🤍'}</span>
+          <span class="action-icon">${materialSymbol('favorite')}</span>
           <span class="action-label">${liked ? t('いいね済み') : t('いいね')}</span>
         </button>
         <button class="post-action-btn" data-action="comment" data-post-id="${post.id || ''}" aria-label="${t('コメント')}">
-          <span class="action-icon">💬</span>
+          <span class="action-icon">${materialSymbol('chat_bubble')}</span>
           <span class="action-label">${t('コメント')}</span>
         </button>
         <button class="post-action-btn ${reposted ? 'reposted' : ''}" data-action="repost-menu" data-post-id="${post.id || ''}" aria-label="${reposted ? t('リポスト済み。メニューを開く') : t('リポストメニューを開く')}" aria-haspopup="menu" aria-expanded="false">
-          <span class="action-icon">🔄</span>
+          <span class="action-icon">${materialSymbol('repeat')}</span>
           <span class="action-label">${reposted ? t('リポスト済み') : t('リポスト')}</span>
         </button>
-        <button class="post-action-btn ${post.bookmarked ? 'bookmarked' : ''}" data-action="bookmark" data-post-id="${post.id || ''}" aria-label="${t('ブックマーク')}">
-          <span class="action-icon">${post.bookmarked ? '🔖' : '📑'}</span>
+        <button class="post-action-btn ${post.bookmarked ? 'bookmarked' : ''}" data-action="bookmark" data-post-id="${post.id || ''}" aria-label="${t('ブックマーク')}" aria-pressed="${Boolean(post.bookmarked)}">
+          <span class="action-icon">${materialSymbol('bookmark')}</span>
           <span class="action-label">${post.bookmarked ? t('ブックマーク済み') : t('ブックマーク')}</span>
         </button>
         <button class="post-action-btn" data-action="share-menu" data-no-open data-post-id="${post.id || ''}" aria-label="${t('共有')}" aria-haspopup="menu" aria-expanded="false">
-          <span class="action-icon" aria-hidden="true">↗</span>
+          <span class="action-icon">${materialSymbol('share')}</span>
           <span class="action-label">${t('共有')}</span>
         </button>
         <button class="post-action-btn ask-ai-post-action" data-action="ask-ai" data-no-open data-post-id="${post.id || ''}" data-author-id="${escapeHtml(post.userId || '')}" data-visibility="${escapeHtml(visibility)}" aria-label="Ask AI">
-          <span class="action-icon" aria-hidden="true">✦</span>
+          <span class="action-icon">${materialSymbol('auto_awesome')}</span>
           <span class="action-label">Ask AI</span>
         </button>
       </div>

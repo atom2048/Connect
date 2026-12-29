@@ -504,7 +504,7 @@ function PostDetail({ postId, viewer, onNavigate, onToast, onLikeChange }: { pos
     <button type="button" className="back-link" onClick={() => window.history.back()}><Icon name="arrow-left" size={18} />戻る</button>
     <PostCard post={detail.post} viewer={viewer} onToast={onToast} onNavigate={onNavigate} onLikeChange={updatePostLike} />
     {detail.commentsSource === 'firestore'
-      ? <a className="back-link" href={`https://sns-app-ashen.vercel.app/#/post/${encodeURIComponent(postId)}`}>Connectでコメントを見る</a>
+      ? <a className="back-link" href={`https://connect.yunedia.com/#/post/${encodeURIComponent(postId)}`}>Connectでコメントを見る</a>
       : <D1Comments postId={postId} viewer={viewer} initialComments={detail.comments || []} onToast={onToast} />}
   </div>;
 }

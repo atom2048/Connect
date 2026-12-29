@@ -194,7 +194,7 @@ test('tabs converge through concurrent writes, navigation, and resetting the pre
   await openFeed(peer);
   await control(page).click();
   await expect(control(peer)).toHaveAttribute('aria-checked', 'true');
-  await expect(peer.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#0f172a');
+  await expect(peer.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#1d1d1f');
 
   await page.locator('#header a[href="#/settings"]').click();
   const settings = page.locator('#settings-theme');

@@ -1,26 +1,28 @@
+@import './material-theme.css';
+
 /* ============================================================
    CSS変数 - テーマ設定
    ============================================================ */
 :root {
-  --primary: #2563eb;
-  --primary-hover: #1d4ed8;
-  --primary-light: #dbeafe;
-  --primary-lighter: #eff6ff;
-  --primary-gradient: linear-gradient(135deg, #2563eb, #7c3aed);
-  --danger: #dc2626;
+  --primary: var(--md-primary);
+  --primary-hover: color-mix(in srgb, var(--md-on-primary) var(--md-hover-opacity), var(--primary));
+  --primary-light: var(--md-primary-container);
+  --primary-lighter: var(--md-surface-container-low);
+  --primary-gradient: var(--primary);
+  --danger: var(--md-error);
   --success: #166534;
   --warning: #92400e;
 
-  --bg: #eef2f7;
-  --bg-gradient: linear-gradient(180deg, #f8fafc 0%, #eef2f7 100%);
-  --card-bg: rgba(255, 255, 255, 0.96);
-  --card-border: rgba(15, 23, 42, 0.08);
+  --bg: var(--md-surface);
+  --bg-gradient: var(--bg);
+  --card-bg: var(--md-surface-container-lowest);
+  --card-border: var(--md-outline-variant);
   --card-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
   --card-shadow-hover: 0 12px 30px rgba(15, 23, 42, 0.12), 0 2px 8px rgba(15, 23, 42, 0.06);
 
-  --text: #0f172a;
-  --text-secondary: #64748b;
-  --text-muted: #94a3b8;
+  --text: var(--md-on-surface);
+  --text-secondary: var(--md-on-surface-variant);
+  --text-muted: var(--md-on-surface-variant);
   --text-inverse: #ffffff;
 
   --header-bg: rgba(255, 255, 255, 0.92);
@@ -29,9 +31,9 @@
   --nav-bg: rgba(255, 255, 255, 0.94);
   --nav-border: rgba(15, 23, 42, 0.08);
 
-  --input-bg: #f8fafc;
-  --input-border: rgba(15, 23, 42, 0.12);
-  --input-focus-border: #2563eb;
+  --input-bg: var(--md-surface-container-low);
+  --input-border: var(--md-outline);
+  --input-focus-border: var(--primary);
   --input-focus-ring: rgba(37, 99, 235, 0.14);
 
   --hover-bg: rgba(15, 23, 42, 0.045);
@@ -61,33 +63,17 @@
 }
 
 [data-theme="dark"] {
-  --primary: #60a5fa;
-  --primary-hover: #3b82f6;
-  --primary-light: #1e3a5f;
-  --primary-lighter: #111827;
-  --primary-gradient: linear-gradient(135deg, #60a5fa, #a78bfa);
-
-  --bg: #0b1120;
-  --bg-gradient: linear-gradient(180deg, #0b1120 0%, #0f172a 100%);
-  --card-bg: rgba(30, 41, 59, 0.96);
-  --card-border: rgba(255, 255, 255, 0.08);
+  --card-bg: var(--md-surface-container-low);
   --card-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
   --card-shadow-hover: 0 12px 30px rgba(0, 0, 0, 0.45);
 
-  --text: #f8fafc;
-  --text-secondary: #94a3b8;
-  --text-muted: #64748b;
-  --text-inverse: #ffffff;
-
-  --header-bg: rgba(15, 23, 42, 0.92);
+  --header-bg: color-mix(in srgb, var(--md-surface-container) 92%, transparent);
   --header-border: rgba(255, 255, 255, 0.08);
   --header-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
-  --nav-bg: rgba(15, 23, 42, 0.95);
+  --nav-bg: color-mix(in srgb, var(--md-surface-container) 95%, transparent);
   --nav-border: rgba(255, 255, 255, 0.08);
 
-  --input-bg: #0f172a;
-  --input-border: #334155;
-  --input-focus-border: #60a5fa;
+  --input-bg: var(--md-surface-container-lowest);
   --input-focus-ring: rgba(96, 165, 250, 0.15);
 
   --hover-bg: rgba(255, 255, 255, 0.06);
@@ -571,13 +557,15 @@ img {
 .btn:active { transform: scale(0.97); }
 
 .btn-primary {
-  background: var(--primary-gradient);
-  color: white;
-  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.3);
+  background: var(--primary);
+  color: var(--md-on-primary);
+  box-shadow: var(--shadow-soft);
 }
 .btn-primary:hover:not(:disabled) {
-  box-shadow: 0 6px 20px rgba(37, 99, 235, 0.4);
-  transform: translateY(-1px);
+  background: var(--primary-hover);
+}
+.btn-primary:active:not(:disabled) {
+  background: color-mix(in srgb, var(--md-on-primary) var(--md-pressed-opacity), var(--primary));
 }
 
 .btn-secondary {
@@ -1729,6 +1717,12 @@ img {
 .post-action-btn.liked .action-icon { animation: likeAnim 0.4s cubic-bezier(0.68, -0.55, 0.27, 1.55); }
 
 .action-icon { font-size: 18px; line-height: 1; }
+:is(.action-icon, .nav-icon, .header-action-icon, .preview-remove-btn) svg[aria-hidden="true"] {
+  display: block;
+  width: 1em;
+  height: 1em;
+  pointer-events: none;
+}
 
 @keyframes likeAnim {
   0% { transform: scale(1); }
@@ -4746,12 +4740,12 @@ body.composer-fullscreen-open { overflow: hidden; }
 .feed-tab.active,
 .story-add-badge {
   background: var(--primary-gradient);
-  color: var(--text-inverse);
+  color: var(--md-on-primary);
   box-shadow: var(--shadow-soft);
 }
 .btn-danger {
   background: var(--danger);
-  color: var(--text-inverse);
+  color: var(--md-on-error);
 }
 .page-content {
   max-width: none;

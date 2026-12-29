@@ -1,0 +1,105 @@
+import { writeFile } from 'node:fs/promises';
+import { chromium } from 'playwright';
+
+const base = new URL(process.env.CONNECT_BASE_URL ?? 'https://sns-app-ashen.vercel.app');
+const repetitions = Number(process.env.CONNECT_PERF_RUNS ?? 5);
+if (!Number.isSafeInteger(repetitions) || repetitions < 3) throw new Error('CONNECT_PERF_RUNS must be an integer of at least 3.');
+if (base.search || base.hash || base.username || base.password) throw new Error('Supply a bare application origin.');
+const output = process.env.PERFORMANCE_OUTPUT_PATH;
+if (!output) throw new Error('PERFORMANCE_OUTPUT_PATH is required.');
+
+const browser = await chromium.launch();
+const profiles = [
+  { name: 'desktop', viewport: { width: 1365, height: 900 }, cpu: 1 },
+  { name: 'mobile-throttled', viewport: { width: 390, height: 844 }, cpu: 4, down: 1_500_000 / 8, up: 750_000 / 8, latency: 150 },
+];
+
+async function recordNavigation(page, label) {
+  const response = await page.goto(base.origin + '/#/feed', { waitUntil: 'load', timeout: 45_000 });
+  if (!response?.ok()) throw new Error(`Navigation returned ${response?.status()}.`);
+  await page.locator('.feed-posts .post-card, .feed-posts .empty-state').first().waitFor({ state: 'visible', timeout: 30_000 });
+  const data = await page.evaluate(() => {
+    const now = performance.now();
+    const navigation = performance.getEntriesByType('navigation')[0];
+    const paint = performance.getEntriesByName('first-contentful-paint')[0];
+    const resources = performance.getEntriesByType('resource');
+    return {
+      ttfb: navigation.responseStart - navigation.startTime,
+      fcp: paint?.startTime ?? null,
+      lcp: window.connectLab.lcp,
+      cls: window.connectLab.cls,
+      longTasks: window.connectLab.longTasks.length,
+      observedBlockingMs: paint ? window.connectLab.longTasks.filter(entry => entry.startTime >= paint.startTime)
+        .reduce((sum, task) => sum + Math.max(0, task.duration - 50), 0) : null,
+      javascriptTransferBytes: resources.filter(entry => entry.initiatorType === 'script' || /\.m?js(?:\?|$)/.test(entry.name))
+        .reduce((sum, resource) => sum + resource.transferSize, 0),
+      sameOriginApiCalls: resources.filter(entry => {
+        const url = new URL(entry.name);
+        return url.origin === location.origin && url.pathname.startsWith('/api/');
+      }).length,
+      domNodes: document.querySelectorAll('*').length,
+      heapBytes: performance.memory?.usedJSHeapSize ?? null,
+      sampleEndMs: now,
+    };
+  });
+  return { cache: label, ...data };
+}
+
+const samples = [];
+try {
+  for (const profile of profiles) {
+    for (let run = 1; run <= repetitions; run += 1) {
+      const context = await browser.newContext({ viewport: profile.viewport });
+      try {
+        await context.addInitScript(() => {
+          const metrics = { lcp: null, cls: 0, longTasks: [] };
+          window.connectLab = metrics;
+          const observe = (type, onEntry) => {
+            if (!PerformanceObserver.supportedEntryTypes.includes(type)) return;
+            new PerformanceObserver(list => list.getEntries().forEach(onEntry)).observe({ type, buffered: true });
+          };
+          observe('largest-contentful-paint', entry => { metrics.lcp = entry.startTime; });
+          let windowStart = 0;
+          let lastShift = 0;
+          let sessionSum = 0;
+          observe('layout-shift', entry => {
+            if (entry.hadRecentInput) return;
+            if (entry.startTime - lastShift >= 1000 || entry.startTime - windowStart >= 5000) {
+              windowStart = entry.startTime;
+              sessionSum = 0;
+            }
+            lastShift = entry.startTime;
+            sessionSum += entry.value;
+            metrics.cls = Math.max(metrics.cls, sessionSum);
+          });
+          observe('longtask', entry => metrics.longTasks.push({ startTime: entry.startTime, duration: entry.duration }));
+        });
+        const page = await context.newPage();
+        const session = await context.newCDPSession(page);
+        await session.send('Emulation.setCPUThrottlingRate', { rate: profile.cpu });
+        if (profile.down) {
+          await session.send('Network.enable');
+          await session.send('Network.emulateNetworkConditions', {
+            offline: false,
+            latency: profile.latency,
+            downloadThroughput: profile.down,
+            uploadThroughput: profile.up,
+          });
+        }
+        samples.push({ profile: profile.name, run, ...await recordNavigation(page, 'cold') });
+        await page.goto('about:blank');
+        samples.push({ profile: profile.name, run, ...await recordNavigation(page, 'warm') });
+      } catch (error) {
+        samples.push({ profile: profile.name, run, error: error.name });
+      } finally {
+        await context.close();
+      }
+    }
+  }
+} finally {
+  await browser.close();
+}
+
+await writeFile(output, JSON.stringify({ origin: base.origin, capturedAt: new Date().toISOString(), profiles, samples }, null, 2));
+console.log(`Saved ${samples.filter(sample => !sample.error).length} successful navigations to ${output}.`);
+if (samples.some(sample => sample.error)) process.exitCode = 1;
