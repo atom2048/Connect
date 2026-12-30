@@ -428,7 +428,7 @@ img {
 }
 .login-tab.active {
   background: var(--primary);
-  color: white;
+  color: var(--md-on-primary);
   box-shadow: 0 2px 8px rgba(37, 99, 235, 0.3);
 }
 
@@ -3116,7 +3116,7 @@ body.comment-modal-open .modal-container {
 .image-count-badge {
   font-size: 10px;
   background: var(--primary);
-  color: white;
+  color: var(--md-on-primary);
   border-radius: 50%;
   width: 16px;
   height: 16px;
@@ -3622,7 +3622,7 @@ body.comment-modal-open .modal-container {
   height: 18px;
   border-radius: 9px;
   background: var(--primary);
-  color: #fff;
+  color: var(--md-on-primary);
   font-size: 11px;
   font-weight: 700;
   padding: 0 4px;

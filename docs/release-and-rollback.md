@@ -30,3 +30,9 @@ Vercel deployment `dpl_AxTGMfzTSPju8dQe8dBYErNxLnkR` on `d62e255445541fc663280e3
 Vercel deployment `dpl_CzTZGUAuFbM43UXKeNQDwcMZtvjx` on `b73e8e96b8d74b3f3518fa4005d298b01943dc57` was promoted to both domains. Its rollback predecessor is `dpl_AxTGMfzTSPju8dQe8dBYErNxLnkR`. The GitHub release gate passed. The protected preview preserved email sign-in and signed-in state after reload, and the staged production root, health and service-worker endpoints returned 200 before promotion.
 
 Dedicated ordinary accounts completed sign-in, session restoration after reload, and sign-out on each production origin. A friends-only post loaded for the second account on the other origin while their friendship was active. After removal, direct navigation showed the unavailable-post state. The fixture post and friendship were removed after the test.
+
+## Active controls and quote releases
+
+Vercel deployment `dpl_B9LTNkefvTZzoJ5gJD9BmPgWzz8Z` on `9427cb060f213ee927f1c21dfd60f3f85d304215` deployed the active-control icons and moved push subscription code out of guest startup. It preserved service worker registration, the signed-in push settings and offline recovery. The retired story feature and polls are outside current release scope. [GitHub release gate](https://github.com/atom2048/Connect/actions/runs/52776686892)
+
+Vercel deployment `dpl_5uEdt6fHEpL72eiL3qGvDUaziAK9` on `d03d317e6291c159430f685ae44ee2c27469760f` uses current public quote sources in detail, search and profile views. Its rollback predecessor is `dpl_B9LTNkefvTZzoJ5gJD9BmPgWzz8Z`. Two dedicated users verified creation and the quoted source on the other production domain and on the author's profile. Both fixture posts were removed and their absence was verified. The local release gate passed 369 unit and contract tests and 19 browser tests. [GitHub release gate](https://github.com/atom2048/Connect/actions/runs/52778293330)
