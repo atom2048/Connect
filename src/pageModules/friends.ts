@@ -1,3 +1,4 @@
+import { materialSymbol } from '../materialSymbols.ts';
 import { showAppToast } from '../appToast.ts';
 import { confirmAppAction } from '../modalInteractions.ts';
 import { buildProfileQRUrl, profileIdFromQR } from '../profileQr.ts';
@@ -608,7 +609,7 @@ async function loadPendingRequests(uid: string): Promise<void> {
     if (requests.length === 0) {
       container.innerHTML = `
         <div class="empty-state empty-state-compact">
-          <div class="empty-emoji">👋</div>
+          <div class="empty-emoji">${materialSymbol('waving_hand')}</div>
           <div class="empty-text">${t('保留中のリクエストはありません')}</div>
           <button class="btn btn-sm btn-secondary" id="focus-friend-search">${t('ユーザーを検索')}</button>
         </div>

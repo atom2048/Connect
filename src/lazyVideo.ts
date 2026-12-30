@@ -1,3 +1,5 @@
+import { materialSymbol } from './materialSymbols.ts';
+
 export type LazyVideoError = {
   postId: string;
   reason: string;
@@ -36,9 +38,9 @@ export function bindLazyVideoLoader(root: Document, options: LazyVideoLoaderOpti
     button.disabled = true;
     button.setAttribute('aria-busy', 'true');
     void (async () => {
-      const restoreButton = (label = '▶') => {
+      const restoreButton = (icon: 'play_arrow' | 'refresh' = 'play_arrow') => {
         if (!button.isConnected) return;
-        button.textContent = label;
+        button.innerHTML = materialSymbol(icon);
         button.hidden = false;
         button.disabled = false;
         delete button.dataset.videoLoading;
@@ -62,7 +64,7 @@ export function bindLazyVideoLoader(root: Document, options: LazyVideoLoaderOpti
             if (playerButton) {
               playerButton.hidden = false;
               playerButton.disabled = false;
-              playerButton.textContent = '↻';
+              playerButton.innerHTML = materialSymbol('refresh');
               delete playerButton.dataset.videoLoading;
               playerButton.removeAttribute('aria-busy');
             }
@@ -89,7 +91,7 @@ export function bindLazyVideoLoader(root: Document, options: LazyVideoLoaderOpti
           restoreButton();
         } else if (!video.error) {
           options.onPlaybackError?.({ postId: postId || 'unknown', reason: name || 'unknown' });
-          restoreButton('↻');
+          restoreButton('refresh');
         }
       } finally {
         if (button.isConnected && !video.error) {

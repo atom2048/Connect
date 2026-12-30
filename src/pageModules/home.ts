@@ -1234,7 +1234,10 @@ function openStoryComposer() {
         selectedAudioPreset = STORY_BGM_PRESETS.find(p => p.id === btn.dataset.bgmId) || null;
         bgmPresets.querySelectorAll<AppDomElement>('.story-bgm-preset').forEach(el => el.classList.remove('active'));
         btn.classList.add('active');
-        if (audioName) audioName.textContent = selectedAudioPreset ? `♪ ${selectedAudioPreset.title}` : '';
+        if (audioName) {
+          audioName.innerHTML = selectedAudioPreset ? materialSymbol('music_note') : '';
+          if (selectedAudioPreset) audioName.append(selectedAudioPreset.title);
+        }
         if (selectedAudioPreset) playStoryPresetBgm(selectedAudioPreset.id);
       });
     });
@@ -1397,9 +1400,9 @@ export async function openStoryViewer(authorId: string, storyGroups: StoryGroupV
     const bgm = story.audioUrl ? `<audio id="story-bgm" src="${escapeHtml(story.audioUrl)}" loop></audio>` : '';
     const videoControls = story.mediaType === 'video' ? `
       <div class="story-video-controls" data-no-close>
-        <button id="story-video-play" aria-label="${t('再生/停止')}">⏯</button>
-        <button id="story-video-mute" aria-label="${t('ミュート切替')}">${story.muteVideo !== false ? '🔇' : '🔊'}</button>
-        <button id="story-video-fullscreen" aria-label="${t('全画面')}">⛶</button>
+        <button id="story-video-play" aria-label="${t('再生/停止')}">${materialSymbol('play_pause')}</button>
+        <button id="story-video-mute" aria-label="${t('ミュート切替')}">${materialSymbol(story.muteVideo !== false ? 'volume_off' : 'volume_up')}</button>
+        <button id="story-video-fullscreen" aria-label="${t('全画面')}">${materialSymbol('fullscreen')}</button>
       </div>
     ` : '';
     const textOverlay = story.mediaType !== 'text' && story.text
@@ -1429,12 +1432,12 @@ export async function openStoryViewer(authorId: string, storyGroups: StoryGroupV
             <small>${story.createdAt ? formatRelativeTime(toTimestampLike(story.createdAt)) : ''}</small>
           </a>
           <div class="story-viewer-actions">
-            ${isOwner ? `<button class="story-delete" id="story-delete" aria-label="${t('削除')}">🗑️</button>` : ''}
+            ${isOwner ? `<button class="story-delete" id="story-delete" aria-label="${t('削除')}">${materialSymbol('delete')}</button>` : ''}
             <button type="button" class="story-close" id="story-close" aria-label="${t('閉じる')}">×</button>
           </div>
         </div>
         <button class="story-nav story-nav-prev" id="story-prev" aria-label="${t('前へ')}">‹</button>
-        <div class="story-viewer-stage">${media}${bgm}${videoControls}${story.audioTitle ? `<div class="story-bgm-pill">♪ ${escapeHtml(story.audioTitle)}</div>` : ''}${textOverlay}${storyPoll}</div>
+        <div class="story-viewer-stage">${media}${bgm}${videoControls}${story.audioTitle ? `<div class="story-bgm-pill">${materialSymbol('music_note')} ${escapeHtml(story.audioTitle)}</div>` : ''}${textOverlay}${storyPoll}</div>
         <button class="story-nav story-nav-next" id="story-next" aria-label="${t('次へ')}">›</button>
         ${!isOwner ? `
           <div class="story-reaction-bar">
@@ -1492,7 +1495,7 @@ export async function openStoryViewer(authorId: string, storyGroups: StoryGroupV
       const video = getEl('story-video');
       if (!video) return;
       video.muted = !video.muted;
-      if (e.currentTarget instanceof HTMLElement) e.currentTarget.textContent = video.muted ? '🔇' : '🔊';
+      if (e.currentTarget instanceof HTMLElement) e.currentTarget.innerHTML = materialSymbol(video.muted ? 'volume_off' : 'volume_up');
     });
     getEl('story-video-fullscreen')?.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -1740,7 +1743,7 @@ async function loadFeedPosts({ refresh = false, throwOnInitialFailure = false, i
       const errMsg = getFirebaseErrorMessage(e);
       container.innerHTML = `
         <div class="error-card">
-          <div class="error-icon">😵</div>
+          <div class="error-icon">${materialSymbol('warning')}</div>
           <h3 class="error-title">${t('読み込みに失敗しました')}</h3>
           <p class="error-text">${errMsg}</p>
           <button class="btn btn-primary retry-feed-btn" style="margin-top:12px;">${t('再試行')}</button>
@@ -3046,7 +3049,7 @@ async function openQuoteRepostModal(postId: string, commentId = ''): Promise<voi
               <input type="file" id="quote-repost-image-file" multiple style="display:none">
               <button class="create-post-option quote-repost-media-btn" id="quote-repost-add-image" type="button" aria-label="${t('画像を添付')}">${materialSymbol('image')} <span>${t('画像')}</span></button>
               <input type="file" id="quote-repost-video-file" style="display:none">
-              <button class="create-post-option quote-repost-media-btn" id="quote-repost-add-video" type="button" aria-label="${t('動画を添付')}">🎬 <span>${t('動画')}</span></button>
+              <button class="create-post-option quote-repost-media-btn" id="quote-repost-add-video" type="button" aria-label="${t('動画を添付')}">${materialSymbol('movie')} <span>${t('動画')}</span></button>
             </div>
             <div class="quote-repost-count" id="quote-repost-count">0/1000</div>
           </div>

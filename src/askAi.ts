@@ -1,3 +1,4 @@
+import { materialSymbol } from './materialSymbols.ts';
 import { auth } from './firebase.ts';
 
 const AI_WORKER_BASE = 'https://connect-social-standalone.quest-live.workers.dev';
@@ -255,7 +256,7 @@ export async function openAskAiDialog(postId: string, hasImages: boolean, option
         <section class="ask-ai-result" aria-live="polite" hidden>
           <div class="ask-ai-answer"></div>
           <div class="ask-ai-coverage"></div>
-          <div class="ask-ai-feedback" hidden><span>この回答は役に立ちましたか？</span><button type="button" data-rating="1" aria-label="役に立った">👍</button><button type="button" data-rating="-1" aria-label="役に立たなかった">👎</button></div>
+          <div class="ask-ai-feedback" hidden><span>この回答は役に立ちましたか？</span><button type="button" data-rating="1" aria-label="役に立った">${materialSymbol('thumb_up')}</button><button type="button" data-rating="-1" aria-label="役に立たなかった">${materialSymbol('thumb_down')}</button></div>
         </section>
       </div>
       <div class="ask-ai-dialog-footer"><button type="button" class="btn btn-secondary ask-ai-cancel">閉じる</button><button type="button" class="btn btn-primary ask-ai-submit">質問する</button></div>

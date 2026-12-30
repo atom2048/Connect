@@ -270,7 +270,7 @@ function renderQuotedPost(post: RenderPost): string {
         : `src="${escapeHtml(image)}" loading="lazy"`;
       html += `<div class="quoted-post-thumb"><img ${attrs} alt="${t('引用元の画像')}" decoding="async"></div>`;
     }
-    if (quote.videoURL) html += '<div class="quoted-post-video">▶ ' + t('動画') + '</div>';
+    if (quote.videoURL) html += `<div class="quoted-post-video">${materialSymbol('play_arrow')} ${t('動画')}</div>`;
   }
   html += '</a>';
   return html;
@@ -322,17 +322,17 @@ export function renderPostCard(post: RenderPost, author: Partial<UserProfile> | 
           </div>
         </a>
         <div class="post-card-menu">
-          ${isOwner ? `<button type="button" class="post-menu-btn" data-action="edit-post" data-post-id="${post.id || ''}" title="${t('編集')}" aria-label="${t('投稿を編集')}">✏️</button>` : ''}
-          ${isOwner ? `<button type="button" class="post-menu-btn" data-action="post-insights" data-post-id="${post.id || ''}" title="${t('インサイト')}" aria-label="${t('投稿インサイト')}">📊</button>` : ''}
-          ${isOwner ? `<button type="button" class="post-delete-btn" data-action="delete-post" data-post-id="${post.id || ''}" title="${t('削除')}" aria-label="${t('投稿を削除')}">🗑️</button>` : ''}
-          ${currentUser && !isOwner ? `<button type="button" class="post-menu-btn" data-action="report-post" data-post-id="${post.id || ''}" title="${t('報告')}" aria-label="${t('この投稿を報告')}">⚑</button>` : ''}
+          ${isOwner ? `<button type="button" class="post-menu-btn" data-action="edit-post" data-post-id="${post.id || ''}" title="${t('編集')}" aria-label="${t('投稿を編集')}">${materialSymbol('edit')}</button>` : ''}
+          ${isOwner ? `<button type="button" class="post-menu-btn" data-action="post-insights" data-post-id="${post.id || ''}" title="${t('インサイト')}" aria-label="${t('投稿インサイト')}">${materialSymbol('analytics')}</button>` : ''}
+          ${isOwner ? `<button type="button" class="post-delete-btn" data-action="delete-post" data-post-id="${post.id || ''}" title="${t('削除')}" aria-label="${t('投稿を削除')}">${materialSymbol('delete')}</button>` : ''}
+          ${currentUser && !isOwner ? `<button type="button" class="post-menu-btn" data-action="report-post" data-post-id="${post.id || ''}" title="${t('報告')}" aria-label="${t('この投稿を報告')}">${materialSymbol('flag')}</button>` : ''}
         </div>
       </div>
 
       <div class="post-body" data-action="open-post" data-post-id="${post.id || ''}">
         ${renderExpandablePostText(post.text || '', { expanded: isDetail, detailHref: `#/post/${post.id || ''}`, postId: post.id || '' })}
         ${renderPostImages(post)}
-        ${post.videoURL ? `<div class="post-video post-video-lazy" data-post-id="${escapeHtml(post.id || '')}" data-no-open><button type="button" class="media-play-overlay" data-action="load-video" data-post-id="${escapeHtml(post.id || '')}" data-video-src="${escapeHtml(post.videoURL)}" aria-label="${t('動画を再生')}">▶</button><video data-post-id="${escapeHtml(post.id || '')}" data-src="${escapeHtml(post.videoURL)}" controls preload="none" playsinline loop aria-label="${t('投稿動画')}"></video></div>` : ''}
+        ${post.videoURL ? `<div class="post-video post-video-lazy" data-post-id="${escapeHtml(post.id || '')}" data-no-open><button type="button" class="media-play-overlay" data-action="load-video" data-post-id="${escapeHtml(post.id || '')}" data-video-src="${escapeHtml(post.videoURL)}" aria-label="${t('動画を再生')}">${materialSymbol('play_arrow')}</button><video data-post-id="${escapeHtml(post.id || '')}" data-src="${escapeHtml(post.videoURL)}" controls preload="none" playsinline loop aria-label="${t('投稿動画')}"></video></div>` : ''}
         ${post.poll ? renderPoll(post.poll, post.id, currentUser?.uid) : ''}
         ${renderQuotedPost(post)}
         ${contentKindLabel || showVisibilityBadge || isScheduled || post.editedAt || (post.hashtags || []).length ? `<div class="post-badges">
@@ -461,7 +461,7 @@ export function renderComment(comment: RenderComment, author: Partial<UserProfil
       return `<div class="comment-image"><img data-comment-legacy-media="${previewUrl}" alt="${name}" decoding="async"></div>`;
     }
     if (attachment.kind === 'image') return `<div class="comment-image"><img src="${previewUrl}" alt="${name}" loading="lazy" decoding="async" onerror="this.parentElement.style.display='none'"></div>`;
-    if (attachment.kind === 'video') return `<div class="comment-video comment-video-lazy" data-post-id="${escapeHtml(comment.postId || '')}"><button type="button" class="media-play-overlay" data-action="load-video" data-video-src="${playableUrl}" aria-label="${t('動画を再生')}">▶</button><video data-src="${playableUrl}" controls preload="none" playsinline></video></div>`;
+    if (attachment.kind === 'video') return `<div class="comment-video comment-video-lazy" data-post-id="${escapeHtml(comment.postId || '')}"><button type="button" class="media-play-overlay" data-action="load-video" data-video-src="${playableUrl}" aria-label="${t('動画を再生')}">${materialSymbol('play_arrow')}</button><video data-src="${playableUrl}" controls preload="none" playsinline></video></div>`;
     const protectedAttachment = attachment.url.startsWith('/media/comment-media/') || isLegacyFirebaseMediaURL(attachment.url, 'comments');
     if (attachment.kind === 'audio' && protectedAttachment) {
       return `<div class="comment-audio" data-post-id="${escapeHtml(comment.postId || '')}"><button type="button" class="btn btn-secondary btn-sm" data-action="load-video" data-video-src="${url}">${t('音声を再生')}</button><audio data-src="${url}" controls preload="none" hidden></audio></div>`;
@@ -489,7 +489,7 @@ export function renderComment(comment: RenderComment, author: Partial<UserProfil
         ${attachmentHtml}
         <div class="comment-actions">
           <button type="button" class="${likeBtnClass}" data-action="like-comment" data-comment-id="${escapeHtml(comment.id || '')}" aria-pressed="${Boolean(liked)}" aria-label="${t('いいね')}">
-            <span class="comment-like-icon">♥</span>
+            <span class="comment-like-icon">${materialSymbol('favorite')}</span>
             ${likeCount > 0 ? `<span class="comment-like-count">${likeCount}</span>` : ''}
           </button>
           <button class="comment-reply-btn" data-action="reply-comment" data-comment-id="${comment.id || ''}" data-post-id="${comment.postId}">${t('返信')}</button>
@@ -612,15 +612,15 @@ export function renderCreatePostForm(user: Partial<UserProfile> | null | undefin
       <div class="create-post-header">
         ${avatarHtml}
         <textarea class="create-post-textarea" id="create-post-textarea" placeholder="${t('今どうしてる？')}" rows="1" style="min-height:44px;height:44px" aria-label="${t('投稿内容')}"></textarea>
-        <button class="create-post-expand-btn" id="create-post-expand" type="button" aria-label="${t('投稿欄を全画面表示')}">⛶</button>
+        <button class="create-post-expand-btn" id="create-post-expand" type="button" aria-label="${t('投稿欄を全画面表示')}">${materialSymbol('fullscreen')}</button>
       </div>
       <div class="create-post-body">
         <div class="create-post-toolbar">
           <div class="create-post-options">
             <input type="file" id="post-image-file" multiple style="display:none">
-            <button class="create-post-option" id="btn-add-media" title="${t('メディア')}" aria-label="${t('メディアを添付')}">🖼️<span>${t('メディア')}</span><span id="image-count-badge" class="image-count-badge hidden">0</span></button>
+            <button class="create-post-option" id="btn-add-media" title="${t('メディア')}" aria-label="${t('メディアを添付')}">${materialSymbol('image')}<span>${t('メディア')}</span><span id="image-count-badge" class="image-count-badge hidden">0</span></button>
             <input type="file" id="post-video-file" style="display:none">
-            <a href="#/drafts" class="create-post-option" data-navigate>📝 <span>${t('下書き')}</span></a>
+            <a href="#/drafts" class="create-post-option" data-navigate>${materialSymbol('description')} <span>${t('下書き')}</span></a>
           </div>
           <span class="post-char-count">0/1000</span>
           <div class="create-post-actions">
@@ -657,7 +657,7 @@ export function renderCreatePostForm(user: Partial<UserProfile> | null | undefin
           <button class="btn btn-secondary btn-sm" id="post-retry-btn">${t('再投稿')}</button>
         </div>
       </div>
-      <div class="composer-drop-hint" aria-hidden="true"><span>🖼️</span>${t('画像をドロップして添付')}</div>
+      <div class="composer-drop-hint" aria-hidden="true"><span>${materialSymbol('image')}</span>${t('画像をドロップして添付')}</div>
     </div>
     <button class="composer-fab" id="composer-fab" type="button" aria-label="${t('新規ポスト')}"><svg class="composer-fab-icon" viewBox="0 0 64 64" aria-hidden="true" focusable="false"><path d="M18 30.5V45c0 1.7 1.3 3 3 3h22c1.7 0 3-1.3 3-3V31"/><path d="M25.5 36.5l4.7-1.1c.6-.1 1.1-.4 1.5-.9l18-18c2-2 2-5.2 0-7.2s-5.2-2-7.2 0l-18 18c-.4.4-.7.9-.9 1.5l-1.1 4.7c-.4 1.8 1.2 3.4 3 3Z"/><path d="M38.8 13.1l12.1 12.1"/></svg></button>
     <div class="composer-fullscreen hidden" id="composer-fullscreen" role="dialog" aria-modal="true" aria-labelledby="composer-fullscreen-title">
@@ -721,14 +721,14 @@ export function renderCreatePostForm(user: Partial<UserProfile> | null | undefin
         <div class="composer-fullscreen-foot">
           <span class="composer-fullscreen-count" id="composer-fullscreen-count">0/1000</span>
           <div class="composer-fullscreen-actions">
-            <button class="create-post-option composer-fullscreen-media-btn" id="composer-fullscreen-add-media" type="button" aria-label="${t('メディアを添付')}">🖼️<span>${t('メディア')}</span></button>
-            <a class="create-post-option composer-fullscreen-media-btn" href="#/drafts" data-navigate>📝 <span>${t('下書き')}</span></a>
-            <button class="create-post-option composer-fullscreen-media-btn" id="composer-toggle-poll" type="button" aria-label="${t('投票')}">📊 <span>${t('投票')}</span></button>
+            <button class="create-post-option composer-fullscreen-media-btn" id="composer-fullscreen-add-media" type="button" aria-label="${t('メディアを添付')}">${materialSymbol('image')}<span>${t('メディア')}</span></button>
+            <a class="create-post-option composer-fullscreen-media-btn" href="#/drafts" data-navigate>${materialSymbol('description')} <span>${t('下書き')}</span></a>
+            <button class="create-post-option composer-fullscreen-media-btn" id="composer-toggle-poll" type="button" aria-label="${t('投票')}">${materialSymbol('analytics')} <span>${t('投票')}</span></button>
             <button class="create-post-option composer-fullscreen-media-btn" id="composer-add-thread-item" type="button" aria-label="${t('追加')}">＋<span>${t('追加')}</span></button>
             <button class="btn btn-secondary" id="composer-fullscreen-cancel" type="button">${t('戻る')}</button>
           </div>
         </div>
-        <div class="composer-drop-hint composer-fullscreen-drop-hint" aria-hidden="true"><span>🖼️</span>${t('画像をドロップして添付')}</div>
+        <div class="composer-drop-hint composer-fullscreen-drop-hint" aria-hidden="true"><span>${materialSymbol('image')}</span>${t('画像をドロップして添付')}</div>
       </div>
     </div>
   `;

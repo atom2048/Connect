@@ -1,3 +1,4 @@
+import { materialSymbol } from '../materialSymbols.ts';
 import { showAppToast } from '../appToast.ts';
 import { buildExploreRouteHash } from '../exploreRouteState.ts';
 import { openEditPostModal } from './home.ts';
@@ -521,7 +522,7 @@ async function renderPinnedPostSection(uid: string, profile: (DbUser & { pinnedP
   if (!box) return;
   const pinnedPostId = typeof profile?.pinnedPostId === 'string' ? profile.pinnedPostId : '';
   if (!pinnedPostId) {
-    box.innerHTML = isOwnProfile ? `<div class="profile-pinned-empty">📌 ${t('固定したい投稿の「固定」を押すと、ここに表示されます')}</div>` : '';
+    box.innerHTML = isOwnProfile ? `<div class="profile-pinned-empty">${materialSymbol('push_pin')} ${t('固定したい投稿の「固定」を押すと、ここに表示されます')}</div>` : '';
     return;
   }
   try {
@@ -531,7 +532,7 @@ async function renderPinnedPostSection(uid: string, profile: (DbUser & { pinnedP
       return;
     }
     const enriched = (await enrichPosts([{ ...post, isPinnedProfilePost: true }], getState('user')?.uid))[0];
-    box.innerHTML = `<div class="profile-pinned-label">📌 ${t('固定ポスト')}</div>${renderPostCard(toRenderPost(enriched), enriched.author, enriched.liked, enriched.reposted)}`;
+    box.innerHTML = `<div class="profile-pinned-label">${materialSymbol('push_pin')} ${t('固定ポスト')}</div>${renderPostCard(toRenderPost(enriched), enriched.author, enriched.liked, enriched.reposted)}`;
     setupPostEventListeners(box);
     if (isOwnProfile) addProfilePinButtons(box, uid, pinnedPostId);
   } catch (e) {
@@ -547,7 +548,7 @@ function addProfilePinButtons(container: HTMLElement, profileUid: string, pinned
     const header = card.querySelector('.post-header');
     if (!postId || !header || header.querySelector('[data-action="pin-post"]')) return;
     const isPinned = postId === pinnedPostId;
-    header.insertAdjacentHTML('beforeend', `<button class="post-pin-btn ${isPinned ? 'pinned' : ''}" data-action="pin-post" data-post-id="${escapeHtml(postId)}" title="${isPinned ? t('固定解除') : t('固定')}">${isPinned ? '📌' : '📍'}</button>`);
+    header.insertAdjacentHTML('beforeend', `<button class="post-pin-btn ${isPinned ? 'pinned' : ''}" data-action="pin-post" data-post-id="${escapeHtml(postId)}" title="${isPinned ? t('固定解除') : t('固定')}">${materialSymbol(isPinned ? 'keep_off' : 'push_pin')}</button>`);
   });
   container.querySelectorAll<HTMLButtonElement>('[data-action="pin-post"]').forEach(btn => {
     btn.addEventListener('click', async (event: MouseEvent) => {
@@ -988,7 +989,7 @@ async function loadProfilePosts(uid: string, displayProfile?: Awaited<ReturnType
     const renderProfilePost = (post: ProfileEnrichedPost, pinned = false): string => {
       const postHtml = renderPostCard(toRenderPost(post), post.author, post.liked, post.reposted);
       if (!pinned) return postHtml;
-      return postHtml.replace(/(<div class="post-card[^"]*"[^>]*>)/, '$1<div class="post-pinned-inline">📌 ' + t('固定') + '</div>');
+      return postHtml.replace(/(<div class="post-card[^"]*"[^>]*>)/, (_, card) => `${card}<div class="post-pinned-inline">${materialSymbol('push_pin')} ${t('固定')}</div>`);
     };
     let html = pinnedEnriched ? renderProfilePost(pinnedEnriched, true) : '';
     for (const post of enriched) {
@@ -1029,7 +1030,7 @@ async function loadProfileReplies(uid: string): Promise<void> {
 
     let html = '';
     for (const post of enriched) {
-      html += `<div class="reply-context">💬 ${t('この投稿に返信')}</div>`;
+      html += `<div class="reply-context">${materialSymbol('chat_bubble')} ${t('この投稿に返信')}</div>`;
       html += renderPostCard(toRenderPost(post), post.author, post.liked, post.reposted);
       if (post.userComments) {
         for (const c of post.userComments) {
@@ -1136,7 +1137,7 @@ async function loadProfileMedia(uid: string): Promise<void> {
           ${group.items.map((item) => `
             <a class="profile-media-tile" href="#/post/${encodeURIComponent(item.postId)}" data-navigate aria-label="${item.contentKind !== 'unclassified' ? `${mediaKindLabels[item.contentKind]}、` : ''}${item.type === 'video' ? t('動画投稿を開く') : t('画像投稿を開く')}">
               ${item.type === 'video'
-                ? `<video data-profile-media-video="true" data-post-id="${escapeHtml(item.postId)}" data-media-kind="video" data-media-index="${item.index}" data-src="${escapeHtml(item.url)}" muted playsinline preload="none" aria-label="${t('動画投稿を開く')}"></video><span class="profile-media-video-fallback" role="status" hidden>▶</span><span class="profile-media-type" aria-hidden="true">▶</span>`
+                ? `<video data-profile-media-video="true" data-post-id="${escapeHtml(item.postId)}" data-media-kind="video" data-media-index="${item.index}" data-src="${escapeHtml(item.url)}" muted playsinline preload="none" aria-label="${t('動画投稿を開く')}"></video><span class="profile-media-video-fallback" role="status" hidden>${materialSymbol('play_arrow')}</span><span class="profile-media-type" aria-hidden="true">${materialSymbol('play_arrow')}</span>`
                 : `<img src="${escapeHtml(item.displayUrl || item.url)}" alt="${escapeHtml(item.text || t('投稿メディア'))}" loading="lazy" decoding="async" data-post-media-image="true" data-post-id="${escapeHtml(item.postId)}" data-media-kind="image" data-media-index="${item.index}" data-media-source="${escapeHtml(item.displayUrl || item.url)}"><span class="profile-media-image-fallback" role="status" hidden>${t('画像を読み込めませんでした')}</span><span class="profile-media-type" aria-hidden="true">▣</span>`}
               ${item.contentKind !== 'user' && item.contentKind !== 'unclassified' ? `<span class="profile-media-kind-badge content-kind-${item.contentKind}">${mediaKindLabels[item.contentKind]}</span>` : ''}
             </a>

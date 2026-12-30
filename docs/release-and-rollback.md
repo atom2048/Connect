@@ -20,3 +20,11 @@ The standalone Worker dry run completed 362 unit and contract tests and 19 brows
 Vercel deployment `dpl_8o1NzFLYiqdRnDMgFFMtTXKNe8zJ` on `1ff09266a0261818a08e5af2abb492380a1a2fbe` serves both public domains. Chromium verified an installed worker, offline navigation, reconnect, and restoration of the same path and hash on each origin. The Vercel rollback predecessor is `dpl_CsoTzGFdiCRhxDz8HA6419CtCcjL`. [GitHub release gate](https://github.com/atom2048/Connect/actions/runs/52731481532)
 
 Dedicated ordinary accounts validated real Firebase login on both domains. A private image post was created and edited, the bookmark was toggled and restored, and the same content loaded on the other domain. The test post was removed and its only attachment returned a successful deletion response. A friendship between the two dedicated accounts was accepted and removed. The QR generated from the legacy origin used the official host.
+
+## Friendship release
+
+Vercel deployment `dpl_AxTGMfzTSPju8dQe8dBYErNxLnkR` on `d62e255445541fc663280e39b4942f76a0502299` was promoted to both domains. Its rollback predecessor is `dpl_8o1NzFLYiqdRnDMgFFMtTXKNe8zJ`. Two dedicated ordinary accounts completed a request, acceptance, reload and removal across the two domains. The private-thread check covered a like and unlike, a root comment and nested reply, and both comment deletions across the two domains. A scoped Firestore check verified the final absence of the synthetic post, comments and likes. [GitHub release gate](https://github.com/atom2048/Connect/actions/runs/52767373631)
+
+## Firebase startup release
+
+Vercel deployment `dpl_CzTZGUAuFbM43UXKeNQDwcMZtvjx` on `b73e8e96b8d74b3f3518fa4005d298b01943dc57` was promoted to both domains. Its rollback predecessor is `dpl_AxTGMfzTSPju8dQe8dBYErNxLnkR`. The GitHub release gate passed. The protected preview preserved email sign-in and signed-in state after reload, and the staged production root, health and service-worker endpoints returned 200 before promotion.

@@ -1814,6 +1814,7 @@ img {
 }
 
 .error-icon { font-size: 48px; margin-bottom: 12px; }
+.error-icon svg { width: 1em; height: 1em; }
 
 .error-title {
   font-size: 18px;
@@ -2043,6 +2044,7 @@ body.comment-modal-open .modal-container {
 .comment-like-btn.liked { color: var(--danger); opacity: 1; }
 .comment-like-btn.liked .comment-like-icon { transform: scale(1.08); }
 .comment-like-icon { font-size: 15px; line-height: 1; transition: transform 0.2s; }
+.comment-like-icon svg { display: block; width: 1em; height: 1em; }
 .comment-like-count { font-size: 11px; font-weight: 600; }
 
 .comment-input-area {
@@ -4219,6 +4221,17 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   color: var(--muted);
   background: var(--card-bg);
   font-size: 12px;
+}
+.profile-pinned-empty svg,
+.profile-pinned-label svg,
+.post-pinned-inline svg,
+.reply-context svg,
+.quoted-post-video svg,
+.story-bgm-pill svg,
+#story-audio-name svg {
+  width: 1em;
+  height: 1em;
+  vertical-align: -0.125em;
 }
 .post-pin-btn {
   width: 34px;
@@ -6450,6 +6463,7 @@ body.ask-ai-open .composer-fab { display: none !important; }
 .ask-ai-coverage small { color: var(--text-muted); font-size: 11px; }
 .ask-ai-feedback { align-items: center; color: var(--text-secondary); display: flex; font-size: 12px; gap: 8px; margin-top: 12px; }
 .ask-ai-feedback button { background: var(--hover-bg); border: 1px solid var(--card-border); border-radius: 999px; cursor: pointer; padding: 5px 9px; }
+.ask-ai-feedback button svg { display: block; width: 16px; height: 16px; }
 .ask-ai-feedback button.is-selected { border-color: var(--primary); }
 .ask-ai-dialog-footer { align-items: center; border-top: 1px solid var(--card-border); display: flex; flex-shrink: 0; flex-wrap: wrap; gap: 8px; justify-content: flex-end; padding: 12px max(12px, env(safe-area-inset-right, 0px)) max(12px, env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px)); }
 .ask-ai-dialog-footer .btn { flex: 1 1 120px; min-width: 0; min-height: 44px; white-space: normal; }
