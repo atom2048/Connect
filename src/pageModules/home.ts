@@ -812,7 +812,6 @@ const MAX_STORY_IMAGE_BYTES = 8 * MB;
 const MAX_STORY_VIDEO_BYTES = 100 * MB;
 const MAX_STORY_AUDIO_BYTES = 15 * MB;
 const MAX_STORY_VIDEO_SECONDS = 60;
-const STORY_LIFETIME_MS = 24 * 60 * 60 * 1000;
 const FEED_DOM_SOFT_LIMIT = 100;
 let storyBgmPlayer: StoryBgmPlayer | null = null;
 
@@ -1198,7 +1197,7 @@ function openStoryComposer() {
     const question = (pollQuestion?.value || '').trim();
     const options = pollOptionInputs.map(input => input.value.trim()).filter(Boolean).slice(0, 4);
     if (!question || options.length < 2) return null;
-    return { question, options: options.map(text => ({ text })), expiresAt: Date.now() + STORY_LIFETIME_MS };
+    return { question, options: options.map(text => ({ text })) };
   };
   const refresh = () => {
     const pollDraft = getStoryPollDraft();

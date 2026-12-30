@@ -56,3 +56,13 @@ The release HTTP sample recorded median/p95 TTFB of 13.6/223.1 ms for HTML, 44.6
 ## Firebase startup requests
 
 A cold anonymous Chromium mobile comparison used the same loopback relay for two protected Vercel previews. The preview on `d62e255` requested two Google API scripts and the Firebase Auth iframe in each of three runs. The preview on `b73e8e9` made zero requests to these endpoints in all three runs. The observation window ended 3.5 seconds after the feed appeared. Email sign-in and session restoration after reload passed in the candidate preview using a dedicated ordinary Firebase account. The browser persistence fallback order is preserved.
+
+Lighthouse 13.9.1 measured three cold anonymous navigations on the legacy production URL immediately before and after the startup release. Both sets used the same Chromium installation, mobile viewport and simulated throttling. At three samples, the nearest-rank p95 equals the maximum.
+
+| Metric | Before median | After median | Before min / p95 | After min / p95 |
+| --- | ---: | ---: | ---: | ---: |
+| LCP | 4,520 ms | 3,804 ms | 4,164 / 4,584 ms | 3,259 / 3,897 ms |
+| TBT | 2,986 ms | 2,330 ms | 2,458 / 3,171 ms | 2,073 / 2,890 ms |
+| CLS | 0 | 0 | 0 / 0 | 0 / 0 |
+
+Median LCP fell 15.8% and median TBT fell 22.0% in this sample. The results are lab measurements. Field INP and the remaining latency, memory and video performance targets are still unverified.

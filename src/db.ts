@@ -185,7 +185,10 @@ type StoryViewer = FirestoreData & {
 
 type CreateUserProfileInput = Partial<Pick<UserProfileRecord, 'displayName' | 'username' | 'email' | 'photoURL' | 'coverURL' | 'profilePhotoStoragePath' | 'profilePhotoPreviewStoragePath' | 'profilePhotoPreviewURL' | 'profilePhotoWidth' | 'profilePhotoHeight' | 'coverPhotoStoragePath' | 'coverPhotoPreviewStoragePath' | 'coverPhotoPreviewURL' | 'coverPhotoWidth' | 'coverPhotoHeight' | 'avatarColor' | 'bio'>> & WriteData;
 type UpdateUserProfileInput = CreateUserProfileInput & WriteData;
-type CreateStoryInput = Partial<StoryRecord> & { authorId: string };
+type CreateStoryInput = Partial<StoryRecord> & {
+  authorId: string;
+  poll?: { question: string; options: Array<{ text: string }> } | null;
+};
 type CreatePostInput = {
   userId: string;
   contentType?: PostContentKind;
@@ -999,6 +1002,12 @@ function isActiveStory(story: StoryRecord | FirestoreData): boolean {
 export async function createStory(data: CreateStoryInput): Promise<StoryRecord> {
   const now = Date.now();
   const expiresAt = Timestamp.fromDate(new Date(now + STORY_LIFETIME_MS));
+  const poll = data.poll && {
+    question: data.poll.question,
+    options: data.poll.options.map<PostPollOption>(({ text }) => ({ text, votes: [] })),
+    totalVotes: 0,
+    expiresAt,
+  };
   const story = {
     authorId: data.authorId,
     text: data.text || '',
@@ -1017,6 +1026,7 @@ export async function createStory(data: CreateStoryInput): Promise<StoryRecord> 
     overlayText: data.overlayText || '',
     background: data.background || 'linear-gradient(135deg, #6366f1, #8b5cf6)',
     visibility: data.visibility || 'public',
+    ...(poll ? { poll } : {}),
     viewCount: 0,
     reactionCount: 0,
     deletedAt: null as null,
@@ -1140,23 +1150,22 @@ export async function getStoryViewers(storyId: string, ownerId: string): Promise
 
 export async function voteStoryPoll(storyId: string, optionIndex: number, userId: string): Promise<PostPoll> {
   const storyRef = doc(db, 'stories', storyId);
-  const storySnap = await getDoc(storyRef);
-  if (!storySnap.exists()) throw new Error('Story not found');
-  const story = storySnap.data();
-  if (!isActiveStory(story) || !story.poll) throw new Error('Poll unavailable');
-  const options = normalizePollOptions(story.poll.options);
-  if (!options[optionIndex]) throw new Error('Invalid option');
-  if (options.some(option => option.votes.includes(userId))) throw new Error('Already voted');
-  await updateDoc(storyRef, {
-    [`poll.options.${optionIndex}.votes`]: arrayUnion(userId),
-    'poll.totalVotes': increment(1),
+  return await runTransaction(db, async transaction => {
+    const storySnap = await transaction.get(storyRef);
+    if (!storySnap.exists()) throw new Error('Story not found');
+    const story = storySnap.data();
+    const poll = story.poll;
+    if (!isActiveStory(story) || !isRecord(poll)) throw new Error('Poll unavailable');
+    if (poll.expiresAt && toMillis(poll.expiresAt) <= Date.now()) throw new Error('Poll unavailable');
+    const options = normalizePollOptions(poll.options);
+    const selected = options[optionIndex];
+    if (!selected) throw new Error('Invalid option');
+    if (options.some(option => option.votes.includes(userId))) throw new Error('Already voted');
+    selected.votes.push(userId);
+    const totalVotes = numberValue(poll.totalVotes) + 1;
+    transaction.update(storyRef, { 'poll.options': options, 'poll.totalVotes': totalVotes });
+    return { ...poll, question: stringValue(poll.question), options, totalVotes };
   });
-  const nextPoll = JSON.parse(JSON.stringify(story.poll));
-  nextPoll.options = Array.isArray(nextPoll.options) ? nextPoll.options : Object.values(nextPoll.options || {});
-  nextPoll.totalVotes = (nextPoll.totalVotes || 0) + 1;
-  if (!nextPoll.options[optionIndex].votes) nextPoll.options[optionIndex].votes = [];
-  nextPoll.options[optionIndex].votes.push(userId);
-  return nextPoll;
 }
 
 export async function reactToStory(storyId: string, senderId: string, reactionType: string): Promise<void> {
