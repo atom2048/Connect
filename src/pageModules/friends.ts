@@ -661,10 +661,16 @@ async function loadPendingRequests(uid: string): Promise<void> {
         if (!await confirmAppAction(t('このリクエストを拒否しますか？'))) return;
         const targetUid = btn.dataset.uid;
         if (!targetUid) return;
-        await removeFriend(uid, targetUid);
-        btn.closest('.pending-request-item')?.remove();
-        if (container.querySelectorAll('.pending-request-item').length === 0) {
-          loadPendingRequests(uid);
+        btn.disabled = true;
+        try {
+          await removeFriend(uid, targetUid);
+          btn.closest('.pending-request-item')?.remove();
+          if (container.querySelectorAll('.pending-request-item').length === 0) {
+            loadPendingRequests(uid);
+          }
+        } catch (error) {
+          btn.disabled = false;
+          showAppToast(getFirebaseErrorMessage(error), 'error');
         }
       });
     });

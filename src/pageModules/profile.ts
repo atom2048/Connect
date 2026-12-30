@@ -442,12 +442,13 @@ export async function renderProfilePage(params: ProfilePageParams = {}): Promise
   const acceptBtn = getElementById<HTMLButtonElement>('btn-accept-friend');
   if (acceptBtn) {
     acceptBtn.addEventListener('click', async () => {
+      acceptBtn.disabled = true;
       try {
         await acceptFriendRequest(currentUser.uid, targetUid);
         acceptBtn.textContent = t('友達になりました！');
-        acceptBtn.disabled = true;
-      } catch (e) {
-        console.error('accept error:', e);
+      } catch (error) {
+        acceptBtn.disabled = false;
+        showAppToast(getFirebaseErrorMessage(error), 'error');
       }
     });
   }
@@ -456,9 +457,14 @@ export async function renderProfilePage(params: ProfilePageParams = {}): Promise
   if (removeBtn) {
     removeBtn.addEventListener('click', async () => {
       if (!await confirmAppAction(t('友達を解除しますか？'))) return;
-      await removeFriend(currentUser.uid, targetUid);
-      removeBtn.textContent = t('解除しました');
       removeBtn.disabled = true;
+      try {
+        await removeFriend(currentUser.uid, targetUid);
+        removeBtn.textContent = t('解除しました');
+      } catch (error) {
+        removeBtn.disabled = false;
+        showAppToast(getFirebaseErrorMessage(error), 'error');
+      }
     });
   }
 

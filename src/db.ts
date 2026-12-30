@@ -2258,46 +2258,32 @@ export async function sendFriendRequest(userId: string, friendId: string): Promi
   });
 }
 
-/**
- * 友達リクエストを承認
- */
-export async function acceptFriendRequest(userId: string, friendId: string): Promise<void> {
-  try {
-    const friendshipId = [userId, friendId].sort().join('_');
-    const friendshipRef = doc(db, 'friendships', friendshipId);
-    const result = await runTransaction(db, async transaction => {
-      const existing = await transaction.get(friendshipRef);
-      if (!existing.exists() || existing.data().status !== 'pending') {
-        return { accepted: false, eventId: '' };
-      }
-      const eventId = crypto.randomUUID();
-      transaction.update(friendshipRef, { status: 'accepted', acceptEventId: eventId });
-      return { accepted: true, eventId };
-    });
-    _friendIdsCache.delete(userId);
-    _friendIdsCache.delete(friendId);
-    if (result.accepted) await updateDoc(doc(db, 'users', userId), { friendsCount: increment(1) });
-
-  } catch (e) {
-    console.error('acceptFriendRequest error:', e);
+function invalidateFriendshipReads(...userIds: string[]): void {
+  for (const uid of userIds) {
+    _friendIdsCache.delete(uid);
+    _friendIdsRequests.delete(uid);
   }
+}
+
+/** 友達リクエストを承認 */
+export async function acceptFriendRequest(userId: string, friendId: string): Promise<void> {
+  const friendshipRef = doc(db, 'friendships', [userId, friendId].sort().join('_'));
+  await runTransaction(db, async transaction => {
+    const existing = await transaction.get(friendshipRef);
+    const status = existing.exists() ? existing.data().status : null;
+    if (status === 'accepted') return;
+    if (status !== 'pending') throw new Error('friend_request_unavailable');
+    transaction.update(friendshipRef, { status: 'accepted', acceptEventId: crypto.randomUUID() });
+  });
+  invalidateFriendshipReads(userId, friendId);
 }
 
 /**
  * 友達を削除
  */
 export async function removeFriend(userId: string, friendId: string): Promise<void> {
-  try {
-    const friendshipId = [userId, friendId].sort().join('_');
-    const friendshipRef = doc(db, 'friendships', friendshipId);
-    await deleteDoc(friendshipRef);
-    await updateDoc(doc(db, 'users', userId), { friendsCount: increment(-1) });
-    await updateDoc(doc(db, 'users', friendId), { friendsCount: increment(-1) });
-    _friendIdsCache.delete(userId);
-    _friendIdsCache.delete(friendId);
-  } catch (e) {
-    console.error('removeFriend error:', e);
-  }
+  await deleteDoc(doc(db, 'friendships', [userId, friendId].sort().join('_')));
+  invalidateFriendshipReads(userId, friendId);
 }
 
 /**
@@ -2330,7 +2316,9 @@ export async function getUserFriendIds(userId: string): Promise<string[]> {
         if (data.status === 'accepted' && otherUserId && otherUserId !== userId) ids.add(otherUserId);
       });
       const result = Array.from(ids);
-      _friendIdsCache.set(userId, { ids: result, time: Date.now() });
+      if (_friendIdsRequests.get(userId) === request) {
+        _friendIdsCache.set(userId, { ids: result, time: Date.now() });
+      }
       return result;
     } catch (e) {
       const errorCode = (e as { code?: unknown } | null)?.code;
