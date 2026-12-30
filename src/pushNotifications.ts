@@ -1,4 +1,5 @@
 import { auth } from './firebase.ts';
+import { registerConnectServiceWorker } from './serviceWorker.ts';
 
 type TokenUser = { getIdToken(forceRefresh?: boolean): Promise<string> };
 
@@ -148,12 +149,6 @@ async function pushApiFetch(path: string, init: RequestInit = {}): Promise<Respo
   let response = await request(false);
   if (response.status === 401) response = await request(true);
   return response;
-}
-
-/** Registering the SW does not request notification permission. */
-export async function registerConnectServiceWorker(): Promise<ServiceWorkerRegistration> {
-  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) throw new Error('Service Worker unsupported');
-  return navigator.serviceWorker.register('/sw.js', { scope: '/', updateViaCache: 'none' });
 }
 
 export async function registerPushServiceWorker(): Promise<ServiceWorkerRegistration> {
@@ -354,15 +349,6 @@ export async function removeCurrentPushSubscriptionForLogout(): Promise<void> {
   if (!subscription) return;
   await sendSubscription('DELETE', subscription).catch((): void => {});
   await subscription.unsubscribe().catch((): boolean => false);
-}
-
-export function bindPushServiceWorkerMessages(): void {
-  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
-  navigator.serviceWorker.addEventListener('message', event => {
-    if (event.data?.type === 'connect-push-subscription-changed') {
-      void syncExistingPushSubscription().catch((): void => {});
-    }
-  });
 }
 
 export async function dispatchPushForNotification(notificationId: string): Promise<void> {

@@ -1234,10 +1234,7 @@ function openStoryComposer() {
         selectedAudioPreset = STORY_BGM_PRESETS.find(p => p.id === btn.dataset.bgmId) || null;
         bgmPresets.querySelectorAll<AppDomElement>('.story-bgm-preset').forEach(el => el.classList.remove('active'));
         btn.classList.add('active');
-        if (audioName) {
-          audioName.innerHTML = selectedAudioPreset ? materialSymbol('music_note') : '';
-          if (selectedAudioPreset) audioName.append(selectedAudioPreset.title);
-        }
+        if (audioName) audioName.textContent = selectedAudioPreset ? `♪ ${selectedAudioPreset.title}` : '';
         if (selectedAudioPreset) playStoryPresetBgm(selectedAudioPreset.id);
       });
     });
@@ -1400,9 +1397,9 @@ export async function openStoryViewer(authorId: string, storyGroups: StoryGroupV
     const bgm = story.audioUrl ? `<audio id="story-bgm" src="${escapeHtml(story.audioUrl)}" loop></audio>` : '';
     const videoControls = story.mediaType === 'video' ? `
       <div class="story-video-controls" data-no-close>
-        <button id="story-video-play" aria-label="${t('再生/停止')}">${materialSymbol('play_pause')}</button>
-        <button id="story-video-mute" aria-label="${t('ミュート切替')}">${materialSymbol(story.muteVideo !== false ? 'volume_off' : 'volume_up')}</button>
-        <button id="story-video-fullscreen" aria-label="${t('全画面')}">${materialSymbol('fullscreen')}</button>
+        <button id="story-video-play" aria-label="${t('再生/停止')}">⏯</button>
+        <button id="story-video-mute" aria-label="${t('ミュート切替')}">${story.muteVideo !== false ? '🔇' : '🔊'}</button>
+        <button id="story-video-fullscreen" aria-label="${t('全画面')}">⛶</button>
       </div>
     ` : '';
     const textOverlay = story.mediaType !== 'text' && story.text
@@ -1432,12 +1429,12 @@ export async function openStoryViewer(authorId: string, storyGroups: StoryGroupV
             <small>${story.createdAt ? formatRelativeTime(toTimestampLike(story.createdAt)) : ''}</small>
           </a>
           <div class="story-viewer-actions">
-            ${isOwner ? `<button class="story-delete" id="story-delete" aria-label="${t('削除')}">${materialSymbol('delete')}</button>` : ''}
+            ${isOwner ? `<button class="story-delete" id="story-delete" aria-label="${t('削除')}">🗑️</button>` : ''}
             <button type="button" class="story-close" id="story-close" aria-label="${t('閉じる')}">×</button>
           </div>
         </div>
         <button class="story-nav story-nav-prev" id="story-prev" aria-label="${t('前へ')}">‹</button>
-        <div class="story-viewer-stage">${media}${bgm}${videoControls}${story.audioTitle ? `<div class="story-bgm-pill">${materialSymbol('music_note')} ${escapeHtml(story.audioTitle)}</div>` : ''}${textOverlay}${storyPoll}</div>
+        <div class="story-viewer-stage">${media}${bgm}${videoControls}${story.audioTitle ? `<div class="story-bgm-pill">♪ ${escapeHtml(story.audioTitle)}</div>` : ''}${textOverlay}${storyPoll}</div>
         <button class="story-nav story-nav-next" id="story-next" aria-label="${t('次へ')}">›</button>
         ${!isOwner ? `
           <div class="story-reaction-bar">
@@ -1495,7 +1492,7 @@ export async function openStoryViewer(authorId: string, storyGroups: StoryGroupV
       const video = getEl('story-video');
       if (!video) return;
       video.muted = !video.muted;
-      if (e.currentTarget instanceof HTMLElement) e.currentTarget.innerHTML = materialSymbol(video.muted ? 'volume_off' : 'volume_up');
+      if (e.currentTarget instanceof HTMLElement) e.currentTarget.textContent = video.muted ? '🔇' : '🔊';
     });
     getEl('story-video-fullscreen')?.addEventListener('click', (e) => {
       e.stopPropagation();

@@ -28,3 +28,5 @@ Vercel deployment `dpl_AxTGMfzTSPju8dQe8dBYErNxLnkR` on `d62e255445541fc663280e3
 ## Firebase startup release
 
 Vercel deployment `dpl_CzTZGUAuFbM43UXKeNQDwcMZtvjx` on `b73e8e96b8d74b3f3518fa4005d298b01943dc57` was promoted to both domains. Its rollback predecessor is `dpl_AxTGMfzTSPju8dQe8dBYErNxLnkR`. The GitHub release gate passed. The protected preview preserved email sign-in and signed-in state after reload, and the staged production root, health and service-worker endpoints returned 200 before promotion.
+
+Dedicated ordinary accounts completed sign-in, session restoration after reload, and sign-out on each production origin. A friends-only post loaded for the second account on the other origin while their friendship was active. After removal, direct navigation showed the unavailable-post state. The fixture post and friendship were removed after the test.

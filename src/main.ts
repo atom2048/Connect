@@ -14,7 +14,7 @@ import { updateCurrentUserComposerAvatars } from './components.ts';
 import { auth, db } from './firebase.ts';
 import { onSnapshot, collection, query, where, limit } from 'firebase/firestore';
 import type { UserProfile } from './types/domain.ts';
-import { bindPushServiceWorkerMessages, registerConnectServiceWorker, syncExistingPushSubscription } from './pushNotifications.ts';
+import { bindPushServiceWorkerMessages, registerConnectServiceWorker } from './serviceWorker.ts';
 import { bindVideoLongPress } from './videoLongPress.ts';
 import { bindLazyVideoLoader as bindMediaLazyVideoLoader } from './lazyVideo.ts';
 import { releasePostViewTargets, renderFeedPage, showAppToast } from './pageModules/home.ts';
@@ -46,6 +46,16 @@ const renderModerationAppealPage = async (params: RouteParams) => (await import(
 let unsubscribeNotifications: Unsubscribe | null = null;
 const AUTH_ROUTES = ['/login', '/forgot-password', '/reset-password', '/register'];
 const PUBLIC_ROUTES = ['/feed', '/explore', '/post', '/profile', '/u'];
+
+function syncCurrentPushSubscription(): void {
+  const uid = auth.currentUser?.uid;
+  if (!uid || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+  void import('./pushNotifications.ts')
+    .then(({ syncExistingPushSubscription }) => {
+      if (auth.currentUser?.uid === uid) return syncExistingPushSubscription();
+    })
+    .catch((): void => {});
+}
 
 function getCurrentRoutePath(): string {
   return (window.location.hash || '#/feed').replace(/^#/, '').split('?')[0] || '/feed';
@@ -798,7 +808,7 @@ async function initApp() {
         }
         setState('userProfile', toStateUserProfile(profile));
         window.setTimeout(() => {
-          if (isCurrentUser()) syncExistingPushSubscription().catch((): void => {});
+          if (isCurrentUser()) syncCurrentPushSubscription();
         }, 0);
         finish?.('success');
       } catch (error) {
@@ -946,7 +956,7 @@ async function initApp() {
     if (initialLoad.getSnapshot().status === 'error') void startLoad(true);
   });
 
-  bindPushServiceWorkerMessages();
+  bindPushServiceWorkerMessages(syncCurrentPushSubscription);
   bindLazyVideoLoader();
 
   // State subscriptions are installed once; retry creates only a new load

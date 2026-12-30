@@ -4226,9 +4226,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .profile-pinned-label svg,
 .post-pinned-inline svg,
 .reply-context svg,
-.quoted-post-video svg,
-.story-bgm-pill svg,
-#story-audio-name svg {
+.quoted-post-video svg {
   width: 1em;
   height: 1em;
   vertical-align: -0.125em;
