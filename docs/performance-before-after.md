@@ -37,3 +37,18 @@ Vercel served `8e884b5fb9195e19c96889cdcfe3d794f7a32c76` on both production alia
 | Mobile throttled warm | 856 ms | 856 ms | 0 | 300 B | 4 |
 
 Use this refreshed baseline for comparisons with a production release built on `8e884b5`. The previous table remains evidence for the first candidate.
+
+## Production release on both domains
+
+Vercel deployed `898d483b9fa08294428dcf070d21b2cbed2c3f40` on the same aliases. This comparison uses the existing Vercel origin for both runs. Three cold and three warm navigations succeeded per profile before and after. At this sample size the nearest-rank p95 equals the maximum.
+
+| Profile | Median LCP before → after | LCP min / p95 before → after | Median JS transfer before → after | Median API calls before → after |
+| --- | ---: | ---: | ---: | ---: |
+| Desktop cold | 860 → 636 ms | 672 / 3,968 → 416 / 1,508 ms | 200,515 → 197,752 B | 4 → 4 |
+| Desktop warm | 212 → 212 ms | 208 / 224 → 192 / 292 ms | 300 → 300 B | 4 → 4 |
+| Mobile throttled cold | 4,236 → 3,452 ms | 3,812 / 4,240 → 3,268 / 3,644 ms | 200,515 → 197,752 B | 4 → 4 |
+| Mobile throttled warm | 856 → 744 ms | 784 / 1,896 → 740 / 808 ms | 300 → 300 B | 4 → 4 |
+
+Cold mobile median LCP fell 18.5% in this sample. It remains 952 ms above the 2.5 s target. Cold JavaScript transfer fell 1.38%. The median sampled CLS was zero across all four release profiles. The sampled median blocking time on cold mobile increased from 1,297 to 1,563 ms. Its observation window ends when the feed becomes visible. A Lighthouse TBT measurement and field Web Vitals are still needed.
+
+The release HTTP sample recorded median/p95 TTFB of 13.6/223.1 ms for HTML, 44.6/69.6 ms for health, 117.0/241.3 ms for recommended feed, and 100.9/170.7 ms for search. Network path and backend workload were uncontrolled. These figures describe the sample run and do not attribute the variation to the frontend changes.

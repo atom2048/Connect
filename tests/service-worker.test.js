@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import vm from 'node:vm';
 import { describe, expect, it } from 'vitest';
 
@@ -119,5 +120,56 @@ describe('push service worker', () => {
       failureReason: 'show_notification_failed',
     });
     expect(JSON.stringify(errors)).not.toContain('sensitive provider response');
+  });
+});
+
+describe('service worker offline navigation', () => {
+  async function loadFetchHandler(fetch) {
+    const source = await readFile(new URL('../public/sw.js', import.meta.url), 'utf8');
+    const handlers = new Map();
+    const self = {
+      location: { origin: 'https://connect.test' },
+      addEventListener: (type, handler) => handlers.set(type, handler),
+    };
+    vm.runInNewContext(source, { self, URL, Response, fetch });
+    return handlers.get('fetch');
+  }
+
+  it('preserves the live navigation response and serves a static page on network failure', async () => {
+    const request = { method: 'GET', mode: 'navigate', url: 'https://connect.test/' };
+    const liveResponse = new Response('Connect');
+    const online = await loadFetchHandler(async input => {
+      expect(input).toBe(request);
+      return liveResponse;
+    });
+    let onlineResult;
+    online({ request, respondWith: value => { onlineResult = value; } });
+    expect(await onlineResult).toBe(liveResponse);
+
+    const offline = await loadFetchHandler(async () => { throw new TypeError('offline'); });
+    let offlineResult;
+    offline({ request, respondWith: value => { offlineResult = value; } });
+    const fallback = await offlineResult;
+    expect(fallback.status).toBe(503);
+    expect(fallback.headers.get('cache-control')).toBe('no-store');
+    const markup = await fallback.text();
+    expect(markup).toContain('Connect はオフラインです');
+    const script = /<script>(.*?)<\/script>/.exec(markup)[1];
+    const hash = createHash('sha256').update(script).digest('base64');
+    expect(fallback.headers.get('content-security-policy')).toContain(`'sha256-${hash}'`);
+  });
+
+  it('leaves API, media, writes, and external requests to the browser', async () => {
+    const fetchHandler = await loadFetchHandler(() => { throw new Error('Unexpected fetch'); });
+    const requests = [
+      { method: 'GET', mode: 'navigate', url: 'https://connect.test/api/content' },
+      { method: 'GET', mode: 'navigate', url: 'https://connect.test/media/post.png' },
+      { method: 'GET', mode: 'same-origin', url: 'https://connect.test/assets/app.js' },
+      { method: 'POST', mode: 'navigate', url: 'https://connect.test/' },
+      { method: 'GET', mode: 'navigate', url: 'https://example.test/' },
+    ];
+    for (const request of requests) {
+      fetchHandler({ request, respondWith: () => { throw new Error('Unexpected interception'); } });
+    }
   });
 });

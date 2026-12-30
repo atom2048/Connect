@@ -6,6 +6,33 @@ const LEGACY_NOTIFICATION_TYPES = new Set([
 const ACTIVE_NOTIFICATION_TYPES = new Set([
   'like', 'comment', 'reply', 'repost',
 ]);
+const OFFLINE_PAGE = `<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>オフライン | Connect</title>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+  body { margin: 0; background: #f5f5f7; color: #1d1d1f; }
+  main { max-width: 32rem; margin: 15svh auto 0; padding: 24px; }
+  h1 { font-size: 1.5rem; }
+  p { line-height: 1.6; }
+  button { min-height: 48px; border: 0; border-radius: 999px; padding-inline: 24px;
+    background: #005fc7; color: white; font: inherit; cursor: pointer; }
+  button:focus-visible { outline: 2px solid #005fc7; outline-offset: 3px; }
+  @media (prefers-color-scheme: dark) {
+    body { background: #1d1d1f; color: #eeedf1; }
+    button { background: #aacaff; color: #002f63; }
+    button:focus-visible { outline-color: #aacaff; }
+  }
+</style>
+<main>
+  <h1>Connect はオフラインです</h1>
+  <p>インターネット接続を確認して、ページを再読み込みしてください。</p>
+  <button type="button" id="retry">再読み込み</button>
+</main>
+<script>document.getElementById('retry').addEventListener('click', () => location.reload());</script>
+</html>`;
 
 self.addEventListener('install', event => {
   event.waitUntil(self.skipWaiting());
@@ -13,6 +40,22 @@ self.addEventListener('install', event => {
 
 self.addEventListener('activate', event => {
   event.waitUntil(self.clients.claim());
+});
+
+self.addEventListener('fetch', event => {
+  const { request } = event;
+  if (request.method !== 'GET' || request.mode !== 'navigate') return;
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin || /^\/(api|media)(\/|$)/.test(url.pathname)) return;
+
+  event.respondWith(fetch(request).catch(() => new Response(OFFLINE_PAGE, {
+    status: 503,
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-iLjpQ0/ib5tGKuH9P3muAayt4wAsXMZs1k99Rm4TBrs='; base-uri 'none'; frame-ancestors 'none'",
+    },
+  })));
 });
 
 function safeNotificationUrl(value) {
