@@ -1,6 +1,6 @@
 import { initializeApp } from 'firebase/app';
 import type { FirebaseOptions } from 'firebase/app';
-import { getAuth } from 'firebase/auth';
+import { browserLocalPersistence, browserSessionPersistence, indexedDBLocalPersistence, initializeAuth } from 'firebase/auth';
 import type { Auth } from 'firebase/auth';
 import { getFirestore } from 'firebase/firestore';
 
@@ -14,7 +14,10 @@ export const firebaseConfig: FirebaseOptions = {
 };
 
 export const app = initializeApp(firebaseConfig);
-export const auth: Auth = getAuth(app);
+// Keep browser session persistence without initializing the popup resolver on every visit.
+export const auth: Auth = initializeAuth(app, {
+  persistence: [indexedDBLocalPersistence, browserLocalPersistence, browserSessionPersistence],
+});
 export const db = getFirestore(app);
 
 if (import.meta.env.VITE_RECAPTCHA_SITE_KEY) {

@@ -39,6 +39,16 @@ declare module 'firebase/auth' {
     providerId: string;
   }
 
+  export interface Persistence {
+    readonly type: 'SESSION' | 'LOCAL' | 'NONE';
+  }
+
+  export type PopupRedirectResolver = object;
+  export const indexedDBLocalPersistence: Persistence;
+  export const browserLocalPersistence: Persistence;
+  export const browserSessionPersistence: Persistence;
+  export const browserPopupRedirectResolver: PopupRedirectResolver;
+
   export class GoogleAuthProvider implements AuthProvider {
     providerId: string;
   }
@@ -54,9 +64,10 @@ declare module 'firebase/auth' {
   }
 
   export function getAuth(app?: FirebaseApp): Auth;
+  export function initializeAuth(app: FirebaseApp, deps?: { persistence?: Persistence | Persistence[]; popupRedirectResolver?: PopupRedirectResolver }): Auth;
   export function createUserWithEmailAndPassword(auth: Auth, email: string, password: string): Promise<UserCredential>;
   export function signInWithEmailAndPassword(auth: Auth, email: string, password: string): Promise<UserCredential>;
-  export function signInWithPopup(auth: Auth, provider: AuthProvider): Promise<UserCredential>;
+  export function signInWithPopup(auth: Auth, provider: AuthProvider, resolver?: PopupRedirectResolver): Promise<UserCredential>;
   export function signOut(auth: Auth): Promise<void>;
   export function onAuthStateChanged(auth: Auth, callback: (user: User | null) => void | Promise<void>): () => void;
   export function sendPasswordResetEmail(auth: Auth, email: string): Promise<void>;

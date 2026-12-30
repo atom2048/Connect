@@ -37,6 +37,10 @@ async function recordNavigation(page, label) {
         const url = new URL(entry.name);
         return url.origin === location.origin && url.pathname.startsWith('/api/');
       }).length,
+      authPopupBootstrapRequests: resources.filter(entry => {
+        const url = new URL(entry.name);
+        return url.hostname === 'apis.google.com' || url.pathname === '/__/auth/iframe';
+      }).length,
       domNodes: document.querySelectorAll('*').length,
       heapBytes: performance.memory?.usedJSHeapSize ?? null,
       sampleEndMs: now,

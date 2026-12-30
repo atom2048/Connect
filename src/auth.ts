@@ -3,6 +3,7 @@ import {
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
   signInWithPopup,
+  browserPopupRedirectResolver,
   signOut,
   GoogleAuthProvider,
   GithubAuthProvider,
@@ -124,7 +125,7 @@ export async function confirmResetPassword(code: string, newPassword: string): P
 export async function loginWithGoogle(): Promise<AuthResult> {
   try {
     const provider = new GoogleAuthProvider();
-    const result = await signInWithPopup(auth, provider);
+    const result = await signInWithPopup(auth, provider, browserPopupRedirectResolver);
     return { user: result.user, error: null };
   } catch (error) {
     return { user: null, error: getFirebaseErrorMessage(error) };
@@ -134,7 +135,7 @@ export async function loginWithGoogle(): Promise<AuthResult> {
 export async function loginWithGitHub(): Promise<AuthResult> {
   try {
     const provider = new GithubAuthProvider();
-    const result = await signInWithPopup(auth, provider);
+    const result = await signInWithPopup(auth, provider, browserPopupRedirectResolver);
     return { user: result.user, error: null };
   } catch (error) {
     return { user: null, error: getFirebaseErrorMessage(error) };
@@ -144,7 +145,7 @@ export async function loginWithGitHub(): Promise<AuthResult> {
 export async function loginWithFacebook(): Promise<AuthResult> {
   try {
     const provider = new FacebookAuthProvider();
-    const result = await signInWithPopup(auth, provider);
+    const result = await signInWithPopup(auth, provider, browserPopupRedirectResolver);
     return { user: result.user, error: null };
   } catch (error) {
     return { user: null, error: getFirebaseErrorMessage(error) };
@@ -154,7 +155,7 @@ export async function loginWithFacebook(): Promise<AuthResult> {
 export async function loginWithApple(): Promise<AuthResult> {
   try {
     const provider = new OAuthProvider('apple.com');
-    const result = await signInWithPopup(auth, provider);
+    const result = await signInWithPopup(auth, provider, browserPopupRedirectResolver);
     return { user: result.user, error: null };
   } catch (error) {
     return { user: null, error: getFirebaseErrorMessage(error) };
@@ -164,7 +165,7 @@ export async function loginWithApple(): Promise<AuthResult> {
 export async function loginWithMicrosoft(): Promise<AuthResult> {
   try {
     const provider = new OAuthProvider('microsoft.com');
-    const result = await signInWithPopup(auth, provider);
+    const result = await signInWithPopup(auth, provider, browserPopupRedirectResolver);
     return { user: result.user, error: null };
   } catch (error) {
     return { user: null, error: getFirebaseErrorMessage(error) };
