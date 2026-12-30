@@ -1268,11 +1268,12 @@ export async function createPost(data: CreatePostInput): Promise<PostRecord> {
   return (await createPostThread([data]))[0];
 }
 
-export async function getQuoteSource(postId: string, commentId = ''): Promise<PostRecord | null> {
-  const [original] = await getPostsByIds([postId]);
-  if (!original) return null;
-  if (original.deletedAt || original.moderationStatus === 'removed' || !isPublishedPost(original) || (original.visibility || 'public') !== 'public') return null;
-  if (!commentId) return original;
+function isQuotablePost(post: PostRecord | undefined): post is PostRecord {
+  return Boolean(post && !post.deletedAt && post.moderationStatus !== 'removed'
+    && isPublishedPost(post) && (post.visibility || 'public') === 'public');
+}
+
+async function getQuotedComment(postId: string, commentId: string): Promise<PostRecord | null> {
   const snapshot = await getDocFromServer(doc(db, 'comments', commentId));
   if (!snapshot.exists()) return null;
   const comment = snapshot.data();
@@ -1283,6 +1284,41 @@ export async function getQuoteSource(postId: string, commentId = ''): Promise<Po
     imageURLs: comment.imageURL ? [stringValue(comment.imageURL)] : stringArray(comment.imageURLs),
     videoURL: stringValue(comment.videoURL),
   } as PostRecord;
+}
+
+export async function getQuoteSource(postId: string, commentId = ''): Promise<PostRecord | null> {
+  const [original] = await getPostsByIds([postId]);
+  if (!isQuotablePost(original)) return null;
+  return commentId ? getQuotedComment(postId, commentId) : original;
+}
+
+export function resolvePostQuoteSources(
+  posts: Array<{ quotedPostId?: unknown; quotedCommentId?: unknown; quoteUnavailableAtPublication?: unknown }>,
+  signal?: AbortSignal,
+): Promise<Array<PostRecord | null>> {
+  const references = posts.map(post => {
+    const postId = stringValue(post.quotedPostId);
+    if (!/^[A-Za-z0-9_-]{1,160}$/.test(postId) || post.quoteUnavailableAtPublication) return null;
+    return { postId, commentId: stringValue(post.quotedCommentId) };
+  });
+  const sources = getPostsByIds(references.flatMap(ref => ref ? [ref.postId] : []))
+    .then(records => new Map(records.filter(isQuotablePost).map(record => [record.id, record])));
+  const requests = new Map<string, Promise<PostRecord | null>>();
+  return Promise.all(references.map(ref => {
+    if (!ref) return null;
+    const { postId, commentId } = ref;
+    const key = postId + '/' + commentId;
+    let request = requests.get(key);
+    if (!request) {
+      request = withTimeout(sources.then(byId => {
+        const source = byId.get(postId);
+        if (!source) return null;
+        return commentId ? getQuotedComment(postId, commentId) : source;
+      }), 2000, signal).catch((): null => null);
+      requests.set(key, request);
+    }
+    return request;
+  }));
 }
 
 export async function createQuoteThread(data: CreateQuotePostInput, thread: CreatePostInput[] = [], requestId?: string): Promise<PostRecord[]> {

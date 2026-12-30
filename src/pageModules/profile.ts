@@ -31,6 +31,7 @@ import {
   getFollowers, getFollowing, areMutualFriends,
   createStory, deleteStory, getHomeStoryGroups, getUserStoryGroup, markStoryViewed, reactToStory, voteStoryPoll, STORY_REACTIONS,
   recordPostView, recordPostProfileClick, getLikes, getUserLikedPosts, toggleBookmark, hasBookmarked, getUserBookmarks,
+  resolvePostQuoteSources,
 } from '../db.ts';
 import {
   renderPostCard, renderComment,
@@ -230,32 +231,22 @@ function normalizeGifUrl(url = ''): string {
 }
 
 async function enrichPosts(posts: DbPost[], currentUserId = ''): Promise<ProfileEnrichedPost[]> {
-  const states = currentUserId
-    ? await getPostViewerStates(posts.map(post => post.id), currentUserId).catch(() => ({ liked: new Set<string>(), bookmarked: new Set<string>(), reposted: new Set<string>() }))
-    : { liked: new Set<string>(), bookmarked: new Set<string>(), reposted: new Set<string>() };
-  // Posts retain only the immutable owner ID as authoritative identity. The
-  // author fields on old documents are creation-time snapshots and are used
-  // only if the current profile no longer exists.
-  const authorIds = [...new Set(posts.flatMap(post => {
-    const quote = post.quotedPost && typeof post.quotedPost === 'object'
-      ? post.quotedPost as Record<string, unknown>
-      : null;
-    return [
-      post.userId || '',
-      typeof quote?.userId === 'string' ? quote.userId : '',
-    ];
-  }).filter(Boolean))];
+  const [states, sources] = await Promise.all([
+    currentUserId
+      ? getPostViewerStates(posts.map(post => post.id), currentUserId).catch(() => ({ liked: new Set<string>(), bookmarked: new Set<string>(), reposted: new Set<string>() }))
+      : { liked: new Set<string>(), bookmarked: new Set<string>(), reposted: new Set<string>() },
+    resolvePostQuoteSources(posts),
+  ]);
+  const authorIds = [...new Set([...posts.map(post => post.userId), ...sources.map(source => source?.userId)].filter((id): id is string => Boolean(id)))];
   const profileMap = new Map<string, RenderProfile | null>();
   await Promise.all(authorIds.map(async (uid) => {
     profileMap.set(uid, toRenderProfile(await getDisplayUserProfile(uid).catch((): null => null)));
   }));
-  return posts.map((post): ProfileEnrichedPost => {
+  return posts.map((post, index): ProfileEnrichedPost => {
     const userId = post.userId || '';
     // Never use the post's creation-time author snapshot for display.
     const author = profileMap.get(userId) ?? null;
-    const quote = post.quotedPost && typeof post.quotedPost === 'object'
-      ? post.quotedPost as Record<string, unknown>
-      : null;
+    const quote = sources[index];
     const quoteUserId = typeof quote?.userId === 'string' ? quote.userId : '';
     const quoteAuthor = quoteUserId ? profileMap.get(quoteUserId) : null;
     const quotedPost = quote ? {

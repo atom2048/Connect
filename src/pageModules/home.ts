@@ -31,6 +31,7 @@ import {
   getFollowers, getFollowing, areMutualFriends,
   createStory, deleteStory, getHomeStoryGroups, getUserStoryGroup, markStoryViewed, reactToStory, voteStoryPoll, STORY_REACTIONS,
   recordPostView, recordPostProfileClick, getLikes, getUserLikedPosts, toggleBookmark, hasBookmarked, getUserBookmarks,
+  resolvePostQuoteSources,
 } from '../db.ts';
 import {
   renderPostCard, renderComment,
@@ -135,6 +136,9 @@ type FeedPostViewModel = Record<string, unknown> & {
   liked?: boolean;
   bookmarked?: boolean;
   reposted?: boolean;
+  quotedPostId?: string;
+  quotedCommentId?: string;
+  quoteUnavailableAtPublication?: boolean;
   quotedPost?: FeedPostViewModel | null;
 };
 type CommentViewModel = Record<string, unknown> & {
@@ -371,6 +375,7 @@ async function enrichPosts(posts: FeedPostViewModel[], currentUserId = '', initi
     initialLoad.startTask('page-data', run);
     report(0);
   }
+  const quoteSources = resolvePostQuoteSources(posts, signal);
   const states = currentUserId
     ? await withTimeout(getPostViewerStates(posts.map(post => post.id), currentUserId), 1200, signal)
       .catch(() => ({ liked: new Set<string>(), bookmarked: new Set<string>(), reposted: new Set<string>() }))
@@ -380,18 +385,7 @@ async function enrichPosts(posts: FeedPostViewModel[], currentUserId = '', initi
   // authorDisplayName/authorUsername/authorPhotoURL are legacy creation-time
   // snapshots. They must never win over the profile document when rendering.
   // Resolve every author ID freshly, including the author embedded in quotes.
-  const sourcePromises = new Map<string, ReturnType<typeof getQuoteSource>>();
-  const sources = await Promise.all(posts.map(post => {
-    if (typeof post.quotedPostId !== 'string' || !post.quotedPostId || post.quoteUnavailableAtPublication) return null;
-    const commentId = String(post.quotedCommentId || '');
-    const key = post.quotedPostId + '/' + commentId;
-    let source = sourcePromises.get(key);
-    if (!source) {
-      source = withTimeout(getQuoteSource(post.quotedPostId, commentId), 2000, signal).catch((): null => null);
-      sourcePromises.set(key, source);
-    }
-    return source;
-  }));
+  const sources = await quoteSources;
   const authorIds = [...new Set([...posts.map(post => post.userId), ...sources.map(source => source?.userId)].filter((id): id is string => Boolean(id)))];
   const profileMap = new Map<string, RenderProfile | null>();
   let processedAuthors = 0;
