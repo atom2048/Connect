@@ -1,7 +1,7 @@
 import { FieldPath, Filter, Timestamp } from 'firebase-admin/firestore';
 import { adminDb } from './_firebase-admin.js';
 import { setApiHeaders, verifyFirebaseUser } from './_auth.js';
-import { serializeContent, visiblePost } from './_content-visibility.js';
+import { postTime, serializeContent, visiblePost } from './_content-visibility.js';
 
 const validId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,160}$/.test(value);
 const COMMENT_FIELDS = ['postId', 'userId', 'text', 'mentions', 'attachments', 'imageURL', 'imageURLs',
@@ -80,6 +80,21 @@ export function createContentHandler(db, verifyUser) {
         const [docs, blocked] = refs.length ? await Promise.all([db.getAll(...refs), viewerBlocks(db, viewerId)]) : [[], new Set()];
         const visible = await visibleSnapshots(db, viewerId, docs, now, blocked);
         return res.status(200).json({ posts: visible.map(snapshot => serializeContent(snapshot)) });
+      }
+      if (action === 'trending') {
+        const size = Math.max(1, Math.min(30, Math.trunc(Number(input.limit)) || 10));
+        const cutoff = now - 7 * 24 * 60 * 60 * 1000;
+        const [page, blocked] = await Promise.all([
+          pageQuery(posts, null, 'createdAt', 50).get(),
+          viewerBlocks(db, viewerId),
+        ]);
+        const ranked = page.docs.filter(snapshot => {
+          const post = snapshot.data();
+          return !blocked.has(post.userId) && postTime(post.createdAt) > cutoff
+            && visiblePost(post, null, undefined, now);
+        });
+        ranked.sort((left, right) => (Number(right.get('likesCount')) || 0) - (Number(left.get('likesCount')) || 0));
+        return res.status(200).json({ posts: ranked.slice(0, size).map(snapshot => serializeContent(snapshot)) });
       }
       if (action === 'feed' || action === 'profile-posts') {
         if (action === 'profile-posts' && !validId(authorId)) return res.status(422).json({ error: 'invalid_author' });

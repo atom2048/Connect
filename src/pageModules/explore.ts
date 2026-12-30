@@ -450,27 +450,30 @@ export async function renderExplorePage() {
 }
 
 async function loadTrendingPosts(containerId = 'trending-posts') {
+  const container = document.getElementById(containerId);
+  if (!container) return;
   const routeHash = window.location.hash;
   try {
     const posts = await getTrendingPosts(10);
     const currentUser = getState('user');
     const enriched = await enrichPosts(posts, currentUser?.uid || '');
-    const container = document.getElementById(containerId);
-    if (!container || window.location.hash !== routeHash) return;
+    if (!container.isConnected || window.location.hash !== routeHash) return;
     if (enriched.length === 0) {
       container.innerHTML = '<p class="no-items">' + t('トレンド投稿はまだありません') + '</p>';
       return;
     }
-    let html = '<h3 class="trending-section-title">' + t('トレンドの投稿') + '</h3>';
-    for (const post of enriched) {
-      html += renderPostCard(toRenderPost(post), post.author, post.liked, post.reposted);
-    }
-    container.innerHTML = html;
+    const postsHtml = enriched.map(post => renderPostCard(toRenderPost(post), post.author, post.liked, post.reposted)).join('');
+    container.innerHTML = `<h3 class="trending-section-title">${t('トレンドの投稿')}</h3><div class="feed-posts trending-post-feed">${postsHtml}</div>`;
     setupPostEventListeners(container);
   } catch (e) {
     console.error('loadTrendingPosts error:', e);
-    const container = document.getElementById(containerId);
-    if (container && window.location.hash === routeHash) container.innerHTML = '<p class="no-items">読み込みエラー</p>';
+    if (!container.isConnected || window.location.hash !== routeHash) return;
+    container.innerHTML = `<p class="no-items" role="status">${t('トレンドの投稿を読み込めませんでした')}</p><button class="btn btn-secondary" type="button" data-trending-retry>${t('再読み込み')}</button>`;
+    const retry = container.querySelector<HTMLButtonElement>('[data-trending-retry]');
+    retry?.addEventListener('click', () => {
+      retry.disabled = true;
+      void loadTrendingPosts(containerId);
+    });
   }
 }
 

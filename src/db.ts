@@ -1559,21 +1559,8 @@ export async function searchPosts(queryText: string, limitCount = 20, cursor: st
  * 最近の人気投稿を取得（ハッシュタグ集計とは独立した既存フィード）
  */
 export async function getTrendingPosts(limitCount = 10): Promise<PostRecord[]> {
-  const postsRef = collection(db, 'posts');
-  const q = query(postsRef, orderBy('createdAt', 'desc'), limit(50));
-  const snap = await getDocs(q);
-  const posts: PostRecord[] = [];
-  snap.forEach(doc => {
-    const data = doc.data();
-    if (canViewPost(data, '', [])) posts.push(toPostRecord(data, doc.id));
-  });
-  const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
-  const recent = posts.filter(p => {
-    const t = toMillis(p.createdAt);
-    return t > cutoff;
-  });
-  recent.sort((a, b) => (b.likesCount || 0) - (a.likesCount || 0));
-  return recent.slice(0, limitCount);
+  const { posts = [] } = await readContent({ action: 'trending', limit: limitCount });
+  return posts.flatMap(post => isRecord(post) && typeof post.id === 'string' ? [toPostRecord(post, post.id)] : []);
 }
 
 /**

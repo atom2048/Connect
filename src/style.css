@@ -5675,7 +5675,7 @@ select:focus {
   .composer-fullscreen-actions .create-post-option,
   .composer-fullscreen-actions .btn { padding: 6px 8px !important; font-size: 12px !important; }
 }
-.feed-container #feed-posts,
+:is(.feed-container #feed-posts, .trending-post-feed),
 .profile-tab-content,
 .hashtag-page #hashtag-posts {
   background: var(--card-bg);
@@ -5684,7 +5684,7 @@ select:focus {
   overflow: hidden;
   box-shadow: none;
 }
-.feed-container #feed-posts .post-card,
+:is(.feed-container #feed-posts, .trending-post-feed) .post-card,
 .profile-tab-content .post-card,
 .hashtag-page #hashtag-posts .post-card {
   margin: 0 !important;
@@ -5694,13 +5694,13 @@ select:focus {
   box-shadow: none !important;
   background: var(--card-bg) !important;
 }
-.feed-container #feed-posts .post-card:hover,
+:is(.feed-container #feed-posts, .trending-post-feed) .post-card:hover,
 .profile-tab-content .post-card:hover,
 .hashtag-page #hashtag-posts .post-card:hover {
   transform: none !important;
   background: color-mix(in srgb, var(--card-bg) 94%, var(--primary) 6%) !important;
 }
-.feed-container #feed-posts .post-card:last-child,
+:is(.feed-container #feed-posts, .trending-post-feed) .post-card:last-child,
 .profile-tab-content .post-card:last-child,
 .hashtag-page #hashtag-posts .post-card:last-child { border-bottom: 0 !important; }
 .post-card-detail { border-radius: var(--radius) !important; box-shadow: var(--shadow-soft) !important; border: 1px solid var(--card-border) !important; }
@@ -5762,7 +5762,7 @@ select:focus {
     border-radius: 0 !important;
   }
 
-  .feed-container #feed-posts,
+  :is(.feed-container #feed-posts, .trending-post-feed),
   .profile-tab-content,
   .hashtag-page #hashtag-posts {
     border-left: 0 !important;
@@ -5890,7 +5890,7 @@ select:focus {
 body.quote-repost-modal-open .composer-fab {
   display: none !important;
 }
-.feed-container #feed-posts,
+:is(.feed-container #feed-posts, .trending-post-feed),
 .profile-content,
 .profile-tab-content,
 .hashtag-page #hashtag-posts {
@@ -5901,7 +5901,7 @@ body.quote-repost-modal-open .composer-fab {
   border-radius: 0 !important;
   box-shadow: none !important;
 }
-.feed-container #feed-posts > .post-card,
+:is(.feed-container #feed-posts, .trending-post-feed) > .post-card,
 .profile-content > .post-card,
 .profile-tab-content > .post-card,
 .hashtag-page #hashtag-posts > .post-card,
@@ -5927,7 +5927,7 @@ body.quote-repost-modal-open .composer-fab {
   line-height: 1.2;
 }
 @media (max-width: 640px) {
-  .feed-container #feed-posts,
+  :is(.feed-container #feed-posts, .trending-post-feed),
   .profile-content,
   .profile-tab-content,
   .hashtag-page #hashtag-posts {
