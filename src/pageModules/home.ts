@@ -1113,7 +1113,7 @@ async function renderHomeStories() {
         </button>
       `).join('');
     shelf.innerHTML = html;
-    shelf.querySelector<AppDomElement>('[data-action="add-story"]')?.addEventListener('click', openStoryComposer);
+    shelf.querySelector<AppDomElement>('[data-action="add-story"]')?.addEventListener('click', () => openStoryComposer());
     shelf.querySelectorAll<AppDomElement>('[data-action="open-story"]').forEach(btn => {
       btn.addEventListener('click', () => openStoryViewer(btn.dataset.authorId, homeStoryGroupsCache));
     });
@@ -1122,7 +1122,7 @@ async function renderHomeStories() {
   }
 }
 
-function openStoryComposer() {
+export function openStoryComposer(onPublished?: () => void) {
   const currentUser = getState('user');
   if (!currentUser) return;
   let selectedFile: File | null = null;
@@ -1313,6 +1313,7 @@ function openStoryComposer() {
       });
       showAppToast(t('ストーリーを投稿しました'), 'success');
       close();
+      onPublished?.();
       await renderHomeStories();
     } catch (e) {
       const msg = `${t('投稿に失敗しました')}: ${getFirebaseErrorMessage(e)}`;
@@ -1329,7 +1330,7 @@ function openStoryComposer() {
   refresh();
 }
 
-export async function openStoryViewer(authorId: string, storyGroups: StoryGroupView[] | null = null): Promise<void> {
+export async function openStoryViewer(authorId: string, storyGroups: StoryGroupView[] | null = null, onDeleted?: () => void): Promise<void> {
   const currentUser = getState('user');
   if (!currentUser || !authorId) return;
   let groups: StoryGroupView[] = Array.isArray(storyGroups)
@@ -1506,6 +1507,7 @@ export async function openStoryViewer(authorId: string, storyGroups: StoryGroupV
       if (!await confirmAppAction(t('このストーリーを削除してもよろしいですか？'))) return;
       await deleteStory(story.id, currentUser.uid);
       showAppToast(t('ストーリーを削除しました'), 'success');
+      onDeleted?.();
       group.stories.splice(index, 1);
       if (group.stories.length === 0) {
         groups.splice(groupIndex, 1);

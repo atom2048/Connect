@@ -48,6 +48,7 @@ import {
   decorateStoryAvatars,
   deletePostDraft,
   openImageViewer,
+  openStoryComposer,
   openStoryViewer,
   readPostDrafts,
   setupPostEventListeners,
@@ -348,7 +349,7 @@ export async function renderProfilePage(params: ProfilePageParams = {}): Promise
     [storyGroup],
     currentUser.uid,
   )[0] || null : null;
-  const profileStoryBtnHTML = profileStoryGroup?.hasUnseen
+  const profileStoryBtnHTML = profileStoryGroup?.stories?.length && (isOwnProfile || profileStoryGroup.hasUnseen)
     ? `<button class="btn btn-secondary profile-story-open" id="btn-profile-story" data-author-id="${targetUid}">${t('ストーリーを見る')}</button>`
     : '';
   let friendBtnHTML = '';
@@ -387,8 +388,8 @@ export async function renderProfilePage(params: ProfilePageParams = {}): Promise
           <div class="profile-title-row">
             <h1 class="profile-name">${displayName}</h1>
             <div class="profile-header-tools" aria-label="プロフィール操作">
-              <button type="button" class="btn btn-secondary profile-ask-ai-btn" id="btn-profile-ask-ai" data-profile-id="${escapeHtml(targetUid)}"><span aria-hidden="true">✦</span> Ask AI</button>
-              <button type="button" class="profile-search-toggle" id="btn-profile-search" aria-label="探す画面で投稿を検索">⌕</button>
+              <button type="button" class="btn btn-secondary profile-ask-ai-btn" id="btn-profile-ask-ai" data-profile-id="${escapeHtml(targetUid)}">${materialSymbol('auto_awesome')} Ask AI</button>
+              <button type="button" class="profile-search-toggle" id="btn-profile-search" aria-label="探す画面で投稿を検索">${materialSymbol('search')}</button>
             </div>
           </div>
           <p class="profile-username">@${username}</p>
@@ -405,6 +406,7 @@ export async function renderProfilePage(params: ProfilePageParams = {}): Promise
           </div>
           <div class="profile-actions">
             ${profileStoryBtnHTML}
+            ${isOwnProfile ? `<button type="button" class="btn btn-secondary" id="btn-profile-add-story">${t('ストーリーを追加')}</button>` : ''}
             ${friendBtnHTML}
           </div>
         </div>
@@ -476,8 +478,12 @@ export async function renderProfilePage(params: ProfilePageParams = {}): Promise
     });
   }
 
+  const refreshStoryProfile = () => {
+    if (window.location.hash === routeHash) void renderProfilePage(params);
+  };
+  document.getElementById('btn-profile-add-story')?.addEventListener('click', () => openStoryComposer(refreshStoryProfile));
   document.getElementById('btn-profile-story')?.addEventListener('click', () => {
-    openStoryViewer(targetUid, profileStoryGroup ? [profileStoryGroup] : null);
+    void openStoryViewer(targetUid, profileStoryGroup ? [profileStoryGroup] : null, refreshStoryProfile);
   });
 
   setupProfileAskAiAndSearch(targetUid, profile.username || targetUid);
