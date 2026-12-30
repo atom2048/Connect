@@ -646,7 +646,7 @@ async function renderRetiredDmRoute(): Promise<void> {
   if (!page) return;
   page.innerHTML = `
     <section class="empty-state retired-feature-page" role="status" aria-live="polite">
-      <div class="empty-emoji" aria-hidden="true">${materialSymbol('chat_bubble')}</div>
+      <div class="empty-icon">${materialSymbol('chat_bubble')}</div>
       <h1>DM機能は提供終了しました</h1>
       <p>現在、Connectではダイレクトメッセージを提供していません。</p>
       <a class="btn btn-primary" href="#/feed" data-navigate>フィードへ戻る</a>

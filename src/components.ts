@@ -1,5 +1,5 @@
 import { escapeHtml, formatTime, formatRelativeTime, getInitials, generateAvatarColor, truncateText } from './utils.ts';
-import { materialSymbol } from './materialSymbols.ts';
+import { materialSymbol, type MaterialSymbolName } from './materialSymbols.ts';
 import { getState } from './state.ts';
 import { getPostContentKind } from './contentKinds.ts';
 import { t } from './i18n.ts';
@@ -510,34 +510,34 @@ export function renderNotification(notif: RenderNotification): string {
   let text = '';
   let subtext = notif.context ? escapeHtml(notif.context) : '';
   let href = `#/profile/${from.uid || notif.fromUserId || ''}`;
-  let icon = '🔔';
+  let icon: MaterialSymbolName = 'notifications';
   if (typeof notif.deepLink === 'string' && notif.deepLink.startsWith('/#')) href = notif.deepLink.slice(1);
   switch (notif.type) {
     case 'post_moderated':
       text = t('あなたの投稿がコミュニティガイドラインにより削除されました');
       subtext = notif.context ? escapeHtml(notif.context) : '';
-      icon = '⚠️';
+      icon = 'warning';
       break;
     case 'like':
       text = `${fromName} ${notif.commentId ? t('さんがあなたのコメントにいいねしました') : notif.context === 'photo' ? t('さんがあなたの写真にいいねしました') : t('さんがあなたの投稿にいいねしました')}`;
       if (notif.postId) href = `#/post/${encodeURIComponent(notif.postId)}${notif.commentId ? `?commentId=${encodeURIComponent(notif.commentId)}` : ''}`;
-      icon = '♥';
+      icon = 'favorite';
       break;
     case 'comment':
     case 'reply':
       text = `${fromName} ${t('さんがあなたの投稿に返信しました')}`;
       if (notif.postId) href = `#/post/${encodeURIComponent(notif.postId)}${notif.commentId ? '?commentId=' + encodeURIComponent(notif.commentId) : ''}`;
-      icon = '💬';
+      icon = 'chat_bubble';
       break;
     case 'thread_reply':
       text = t('あなたが参加したスレッドに新しい返信があります');
       if (notif.postId) href = `#/post/${notif.postId}`;
-      icon = '🧵';
+      icon = 'chat_bubble';
       break;
     case 'repost':
       text = `${fromName} ${t('さんがあなたの投稿をリポストしました')}`;
       if (notif.postId) href = `#/post/${notif.postId}`;
-      icon = '🔄';
+      icon = 'repeat';
       break;
     case 'dm':
       // DM notifications are retained only for historical decoding and must
@@ -546,14 +546,14 @@ export function renderNotification(notif: RenderNotification): string {
     case 'story_reply':
       text = t('この通知は利用できません');
       href = '#/notifications';
-      icon = 'ℹ️';
+      icon = 'info';
       break;
     default: text = fromName ? `${fromName} ${t('さんからの通知')}` : t('通知');
   }
   return `
     <div class="notif-item ${notif.read ? '' : 'notif-unread'}" data-notif-id="${notif.id || ''}" data-type="${escapeHtml(notif.type || 'other')}">
       <a href="${href}" class="notif-author" data-navigate data-profile-hover-uid="${escapeHtml(from.uid || notif.fromUserId || '')}" aria-label="${t('通知の詳細へ移動')}">
-        <span class="notif-type-icon">${icon}</span>
+        <span class="notif-type-icon">${materialSymbol(icon)}</span>
         ${createAvatarHTML(from, 40)}
       </a>
       <a href="${href}" class="notif-content" data-navigate data-profile-hover-uid="${escapeHtml(from.uid || notif.fromUserId || '')}">
@@ -599,8 +599,8 @@ export function renderLoadingSpinner(): string {
   return '';
 }
 
-export function renderEmptyState(message: string, emoji = '📭'): string {
-  return `<div class="empty-state"><div class="empty-emoji">${emoji}</div><div class="empty-text">${escapeHtml(message)}</div></div>`;
+export function renderEmptyState(message: string, icon: MaterialSymbolName = 'inbox'): string {
+  return `<div class="empty-state"><div class="empty-icon">${materialSymbol(icon)}</div><div class="empty-text">${escapeHtml(message)}</div></div>`;
 }
 
 export function renderCreatePostForm(user: Partial<UserProfile> | null | undefined, options: { avatarLoading?: boolean } = {}): string {

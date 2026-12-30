@@ -2757,11 +2757,24 @@ body.comment-modal-open .modal-container {
   align-items: center;
   justify-content: center;
   background: var(--primary);
-  color: white;
+  color: var(--md-on-primary);
   border: 2px solid var(--card-bg);
   font-size: 10px;
   font-weight: 800;
   z-index: 2;
+}
+
+.notif-type-icon svg {
+  width: 12px;
+  height: 12px;
+  pointer-events: none;
+}
+
+.empty-icon {
+  display: grid;
+  justify-items: center;
+  margin-block-end: var(--space-2);
+  color: var(--text-secondary);
 }
 
 .notif-content { flex: 1; display: flex; flex-direction: column; gap: 4px; color: inherit; text-decoration: none; }

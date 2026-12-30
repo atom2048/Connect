@@ -592,7 +592,7 @@ export async function renderBookmarksPage() {
     const bookmarks = await getUserBookmarks(currentUser.uid, 50);
     const posts = await getPostsByIds(bookmarks.map(bookmark => bookmark.postId)).catch((): DbPost[] => []);
     if (!posts.length) {
-      list.innerHTML = renderEmptyState(t('保存した投稿はまだありません'), '🔖');
+      list.innerHTML = renderEmptyState(t('保存した投稿はまだありません'), 'bookmark');
       return;
     }
     const enriched = await enrichPosts(posts, currentUser.uid);
@@ -600,7 +600,7 @@ export async function renderBookmarksPage() {
     setupPostEventListeners(list);
     decorateStoryAvatars(list);
   } catch (error) {
-    list.innerHTML = renderEmptyState(t('読み込みに失敗しました'), '😵');
+    list.innerHTML = renderEmptyState(t('読み込みに失敗しました'), 'warning');
   }
 }
 export async function renderDraftsPage() {
@@ -620,7 +620,7 @@ export async function renderDraftsPage() {
         </div>
         <a class="btn btn-secondary" href="#/feed">${t('ホームへ')}</a>
       </div>
-      ${drafts.length === 0 ? renderEmptyState(t('下書きはありません'), '📝') : `
+      ${drafts.length === 0 ? renderEmptyState(t('下書きはありません'), 'description') : `
         <section class="settings-section draft-section">
           <div class="settings-section-header">
             <h2>${t('保存中の下書き')}</h2>
@@ -928,7 +928,7 @@ export async function renderUserMentionRedirectPage(params: ProfilePageParams = 
   const container = document.getElementById('page-content');
   container.innerHTML = `<div class="page-container narrow-page">${renderLoadingSpinner()}</div>`;
   if (!rawUsername) {
-    container.innerHTML = renderEmptyState(t('ユーザーが見つかりません'), '👤');
+    container.innerHTML = renderEmptyState(t('ユーザーが見つかりません'), 'person');
     return;
   }
   try {
@@ -938,9 +938,9 @@ export async function renderUserMentionRedirectPage(params: ProfilePageParams = 
       window.location.hash = `#/profile/${user.uid}`;
       return;
     }
-    container.innerHTML = renderEmptyState(t('ユーザーが見つかりません'), '👤');
+    container.innerHTML = renderEmptyState(t('ユーザーが見つかりません'), 'person');
   } catch (e) {
-    container.innerHTML = renderEmptyState(t('読み込みに失敗しました'), '😵');
+    container.innerHTML = renderEmptyState(t('読み込みに失敗しました'), 'warning');
   }
 }
 
@@ -975,7 +975,7 @@ async function loadProfilePosts(uid: string, displayProfile?: Awaited<ReturnType
 
     if (!canRenderPosts()) return;
     if (!pinnedEnriched && enriched.length === 0) {
-      content.innerHTML = renderEmptyState(t('まだ投稿がありません'), '📝');
+      content.innerHTML = renderEmptyState(t('まだ投稿がありません'), 'description');
       return;
     }
 
@@ -995,7 +995,7 @@ async function loadProfilePosts(uid: string, displayProfile?: Awaited<ReturnType
   } catch (e) {
     if (!canRenderPosts()) return;
     console.error('loadProfilePosts error:', e);
-    content.innerHTML = renderEmptyState(t('読み込みに失敗しました'), '😵');
+    content.innerHTML = renderEmptyState(t('読み込みに失敗しました'), 'warning');
     return;
   }
 }
@@ -1007,7 +1007,7 @@ async function loadProfileReplies(uid: string): Promise<void> {
     const commentsByPost = await getUserComments(uid);
     const postIds = Object.keys(commentsByPost);
     if (postIds.length === 0) {
-      content.innerHTML = renderEmptyState(t('まだ返信がありません'), '💬');
+      content.innerHTML = renderEmptyState(t('まだ返信がありません'), 'chat_bubble');
       return;
     }
     const sourcePosts = await getPostsByIds(postIds).catch((): DbPost[] => []);
@@ -1036,7 +1036,7 @@ async function loadProfileReplies(uid: string): Promise<void> {
     decorateStoryAvatars(content);
   } catch (e) {
     console.error('loadProfileReplies error:', e);
-    content.innerHTML = renderEmptyState(t('読み込みに失敗しました'), '😵');
+    content.innerHTML = renderEmptyState(t('読み込みに失敗しました'), 'warning');
   }
 }
 
@@ -1047,7 +1047,7 @@ async function loadProfileLikes(uid: string): Promise<void> {
     const viewerId = getState('user')?.uid || '';
     const likedPosts = await getUserLikedPosts(uid, viewerId, 80);
     if (!likedPosts.length) {
-      content.innerHTML = renderEmptyState(t('まだ公開できるいいねはありません'), '♡');
+      content.innerHTML = renderEmptyState(t('まだ公開できるいいねはありません'), 'favorite');
       return;
     }
     const enriched = await enrichPosts(likedPosts, viewerId);
@@ -1056,7 +1056,7 @@ async function loadProfileLikes(uid: string): Promise<void> {
     decorateStoryAvatars(content);
   } catch (e) {
     console.error('loadProfileLikes error:', e);
-    content.innerHTML = renderEmptyState(t('いいね一覧を読み込めませんでした'), '😵');
+    content.innerHTML = renderEmptyState(t('いいね一覧を読み込めませんでした'), 'warning');
   }
 }
 
@@ -1068,7 +1068,7 @@ async function loadProfileBookmarks(uid: string): Promise<void> {
     const bookmarks = await getUserBookmarks(currentUser.uid, 80);
     const posts = await getPostsByIds(bookmarks.map(bookmark => bookmark.postId)).catch((): DbPost[] => []);
     if (!posts.length) {
-      content.innerHTML = renderEmptyState(t('保存した投稿はまだありません'), '🔖');
+      content.innerHTML = renderEmptyState(t('保存した投稿はまだありません'), 'bookmark');
       return;
     }
     const enriched = await enrichPosts(posts, currentUser.uid);
@@ -1077,7 +1077,7 @@ async function loadProfileBookmarks(uid: string): Promise<void> {
     decorateStoryAvatars(content);
   } catch (e) {
     console.error('loadProfileBookmarks error:', e);
-    content.innerHTML = renderEmptyState(t('ブックマークを読み込めませんでした'), '😵');
+    content.innerHTML = renderEmptyState(t('ブックマークを読み込めませんでした'), 'warning');
   }
 }
 
@@ -1110,7 +1110,7 @@ async function loadProfileMedia(uid: string): Promise<void> {
       return tB - tA;
     });
     if (mediaItems.length === 0) {
-      content.innerHTML = renderEmptyState(t('メディア投稿がありません'), '📷');
+      content.innerHTML = renderEmptyState(t('メディア投稿がありません'), 'image');
       return;
     }
     const mediaKindLabels: Record<PostContentKind, string> = {
@@ -1142,7 +1142,7 @@ async function loadProfileMedia(uid: string): Promise<void> {
     setupProfileMediaVideoThumbnails(content);
   } catch (e) {
     console.error('loadProfileMedia error:', e);
-    content.innerHTML = renderEmptyState(t('読み込みに失敗しました'), '😵');
+    content.innerHTML = renderEmptyState(t('読み込みに失敗しました'), 'warning');
   }
 }
 
@@ -1270,7 +1270,7 @@ async function loadProfileMediaLegacy(uid: string): Promise<void> {
     const enriched = await enrichPosts(mediaPosts, getState('user')?.uid);
 
     if (enriched.length === 0) {
-      content.innerHTML = renderEmptyState(t('メディア投稿がありません'), '📷');
+      content.innerHTML = renderEmptyState(t('メディア投稿がありません'), 'image');
       return;
     }
 
@@ -1283,7 +1283,7 @@ async function loadProfileMediaLegacy(uid: string): Promise<void> {
     decorateStoryAvatars(content);
   } catch (e) {
     console.error('loadProfileMedia error:', e);
-    content.innerHTML = renderEmptyState(t('読み込みに失敗しました'), '😵');
+    content.innerHTML = renderEmptyState(t('読み込みに失敗しました'), 'warning');
   }
 }
 
@@ -1294,7 +1294,7 @@ async function loadProfileFriends(uid: string): Promise<void> {
     const friends = await getUserFriends(uid);
 
     if (friends.length === 0) {
-      content.innerHTML = renderEmptyState(t('まだ友達がいません'), '👥');
+      content.innerHTML = renderEmptyState(t('まだ友達がいません'), 'group');
       return;
     }
 
@@ -1323,7 +1323,7 @@ async function loadProfileFriends(uid: string): Promise<void> {
   html += '</div>';
   content.innerHTML = html;
   } catch (e) {
-    content.innerHTML = renderEmptyState(t('読み込みエラー'), '😵');
+    content.innerHTML = renderEmptyState(t('読み込みエラー'), 'warning');
   }
 }
 

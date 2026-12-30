@@ -1119,7 +1119,7 @@ async function renderHomeStories() {
       btn.addEventListener('click', () => openStoryViewer(btn.dataset.authorId, homeStoryGroupsCache));
     });
   } catch (e) {
-    shelf.innerHTML = renderEmptyState(t('ストーリーを読み込めませんでした'), '😵');
+    shelf.innerHTML = renderEmptyState(t('ストーリーを読み込めませんでした'), 'warning');
   }
 }
 
@@ -1799,7 +1799,7 @@ function renderFeedPosts() {
   if (feedState.posts.length === 0) {
     container.innerHTML = renderEmptyState(
       t('まだ投稿がありません。最初の投稿を作成しましょう！'),
-      '🎉'
+      'add_circle'
     );
     return;
   }
@@ -2583,9 +2583,9 @@ async function openLikesModal(postId: string): Promise<void> {
       <div class="like-user-list">
         ${users.map(user => `<a class="like-user-row" href="#/profile/${encodeURIComponent(user.uid)}"><span>${createAvatarHTML(user, 40)}</span><strong>${escapeHtml(user.displayName || user.username || t('ユーザー'))}</strong><small>@${escapeHtml(user.username || '')}</small></a>`).join('')}
       </div>
-    ` : renderEmptyState(t('まだいいねはありません'), '♡');
+    ` : renderEmptyState(t('まだいいねはありません'), 'favorite');
   } catch (error) {
-    body.innerHTML = renderEmptyState(t('読み込みに失敗しました'), '😵');
+    body.innerHTML = renderEmptyState(t('読み込みに失敗しました'), 'warning');
   }
 }
 function setupAskAiButtons(container: HTMLElement): void {
@@ -4565,7 +4565,7 @@ async function openCommentModal(postId: string, postData: FeedPostViewModel | nu
     const list = overlay.querySelector<HTMLElement>('#comments-list')!;
     const loadMore = overlay.querySelector<HTMLButtonElement>('#comments-load-more');
     list.innerHTML = enriched.length === 0
-      ? renderEmptyState(t('まだコメントがありません'), '💬')
+      ? renderEmptyState(t('まだコメントがありません'), 'chat_bubble')
       : renderCommentThread(enriched);
     if (loadMore) {
       loadMore.classList.toggle('hidden', !hasMoreComments);

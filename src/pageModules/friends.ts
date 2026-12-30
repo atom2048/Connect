@@ -329,7 +329,7 @@ export async function renderFriendsPage(): Promise<void> {
     const filtered = users.filter(u => u.uid !== currentUser.uid);
 
     if (filtered.length === 0) {
-      resultsDiv.innerHTML = renderEmptyState(t('ユーザーが見つかりません'), '🔍');
+      resultsDiv.innerHTML = renderEmptyState(t('ユーザーが見つかりません'), 'search');
       return;
     }
 
@@ -669,7 +669,7 @@ async function loadPendingRequests(uid: string): Promise<void> {
       });
     });
   } catch (e) {
-    container.innerHTML = renderEmptyState(t('読み込みに失敗しました'), '😵');
+    container.innerHTML = renderEmptyState(t('読み込みに失敗しました'), 'warning');
   }
 }
 
@@ -680,7 +680,7 @@ async function loadFriendsList(uid: string): Promise<void> {
     const rawFriends = await getUserFriends(uid);
     const friends = toDisplayProfiles(rawFriends);
     if (friends.length === 0) {
-      container.innerHTML = renderEmptyState(t('まだ友達がいません。「検索」から友達を追加しましょう'), '👥');
+      container.innerHTML = renderEmptyState(t('まだ友達がいません。「検索」から友達を追加しましょう'), 'group');
       return;
     }
     const friendCounts = await Promise.all(friends.map(friend => getUserFriendCount(getUserId(friend)).catch(() => 0)));
@@ -711,7 +711,7 @@ async function loadFriendsList(uid: string): Promise<void> {
     html += '</div>';
     container.innerHTML = html;
   } catch (e) {
-    container.innerHTML = renderEmptyState(t('読み込みに失敗しました'), '😵');
+    container.innerHTML = renderEmptyState(t('読み込みに失敗しました'), 'warning');
   }
 }
 

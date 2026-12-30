@@ -292,7 +292,7 @@ function navigateExplore(query: string, tab: ExploreRouteState['tab'], authorId 
 }
 
 function renderNewsSearchItems(items: ExploreNewsItem[]): string {
-  if (!items.length) return renderEmptyState(t('ニュースに該当する記事はありません'), '📰');
+  if (!items.length) return renderEmptyState(t('ニュースに該当する記事はありません'), 'article');
   return `<section class="search-category"><h3>${t('ニュース')}</h3><div class="news-list search-news-list">${items.slice(0, 5).map((item, index) => `
     <a class="news-trend-item search-news-item" href="${escapeHtml(item.url || item.articles?.[0]?.url || '#')}" target="_blank" rel="noopener noreferrer">
       <span class="news-rank">${index + 1}</span><span class="news-main"><strong>${escapeHtml(item.title || '')}</strong><small>${escapeHtml(item.source || t('ニュース'))}</small></span>
@@ -334,7 +334,7 @@ async function runExploreSearch(queryText: string, requestId: number, postLimit 
   const enriched = await enrichPosts(postPage.posts, currentUser?.uid || '').catch((): EnrichedPost[] => []);
   const combinedPosts = appendPosts ? [...exploreSearchPostState.posts, ...enriched] : enriched;
   exploreSearchPostState = { query: queryText, authorId, posts: combinedPosts, cursor: postPage.cursor, hasMore: postPage.hasMore };
-  const userHtml = users.length ? users.slice(0, 5).map(user => renderUserListItem(toRenderProfile(user), currentUser?.uid || null)).join('') : renderEmptyState(t('ユーザーに該当する結果はありません'), '👤');
+  const userHtml = users.length ? users.slice(0, 5).map(user => renderUserListItem(toRenderProfile(user), currentUser?.uid || null)).join('') : renderEmptyState(t('ユーザーに該当する結果はありません'), 'person');
   const postError = postPage.mode === 'SEARCH_NOT_READY'
     ? t('投稿検索は準備中です')
     : postPage.mode === 'SEARCH_NO_ANCHOR' || postPage.mode === 'SEARCH_QUERY_TOO_LONG' || postPage.mode === 'SEARCH_TOO_MANY_TERMS'
@@ -344,7 +344,7 @@ async function runExploreSearch(queryText: string, requestId: number, postLimit 
         : '';
   const postHtml = combinedPosts.length
     ? `<section class="search-category"><h3>${t('投稿')}</h3>${combinedPosts.map(post => renderPostCard(toRenderPost(post), post.author, post.liked, post.reposted)).join('')}${postPage.hasMore ? `<button class="btn btn-secondary search-more-posts" data-search-more="posts">${t('投稿をさらに検索')}</button>` : ''}</section>`
-    : `${renderEmptyState(postError || (currentUser ? t('投稿に該当する結果はありません') : t('投稿検索にはログインが必要です')), '📝')}${postPage.hasMore ? `<button class="btn btn-secondary search-more-posts" data-search-more="posts">${t('投稿をさらに検索')}</button>` : ''}`;
+    : `${renderEmptyState(postError || (currentUser ? t('投稿に該当する結果はありません') : t('投稿検索にはログインが必要です')), 'description')}${postPage.hasMore ? `<button class="btn btn-secondary search-more-posts" data-search-more="posts">${t('投稿をさらに検索')}</button>` : ''}`;
   const allHtml = `<div class="search-result-summary"><span>${escapeHtml(queryText)}</span></div>${renderNewsSearchItems(news)}<section class="search-category"><h3>${t('ユーザー')}</h3><div class="search-user-results">${userHtml}</div></section>${postHtml}`;
   all.innerHTML = allHtml;
   newsBox.innerHTML = renderNewsSearchItems(news);
@@ -391,14 +391,14 @@ export async function renderExplorePage() {
          <section class="explore-discovery-section" aria-label="${t('トレンドの投稿')}"><div id="all-discovery-trending">${renderLoadingSpinner()}</div></section>
        `}</div></div>
        <div class="explore-panel ${state.tab === 'news' ? 'active' : ''}" id="explore-panel-news" role="tabpanel"><div id="search-results-news">${hasQuery ? renderLoadingSpinner() : ''}</div><div class="news-trends" id="news-trends">${renderLoadingSpinner()}</div></div>
-       <div class="explore-panel ${state.tab === 'users' ? 'active' : ''}" id="explore-panel-users" role="tabpanel"><div id="search-results-users">${hasQuery ? renderLoadingSpinner() : renderEmptyState(t('検索語を入力してください'), '👤')}</div></div>
-       <div class="explore-panel ${state.tab === 'posts' ? 'active' : ''}" id="explore-panel-posts" role="tabpanel"><div id="search-results-posts">${hasQuery ? renderLoadingSpinner() : renderEmptyState(t('検索語を入力してください'), '📝')}</div></div>
+       <div class="explore-panel ${state.tab === 'users' ? 'active' : ''}" id="explore-panel-users" role="tabpanel"><div id="search-results-users">${hasQuery ? renderLoadingSpinner() : renderEmptyState(t('検索語を入力してください'), 'person')}</div></div>
+       <div class="explore-panel ${state.tab === 'posts' ? 'active' : ''}" id="explore-panel-posts" role="tabpanel"><div id="search-results-posts">${hasQuery ? renderLoadingSpinner() : renderEmptyState(t('検索語を入力してください'), 'description')}</div></div>
        <div class="explore-panel ${state.tab === 'trending' ? 'active' : ''}" id="explore-panel-trending" role="tabpanel"><div class="trending-posts" id="trending-posts">${renderLoadingSpinner()}</div></div>` : `
        ${state.tab === 'trending'
     ? '<div class="explore-panel active" id="explore-panel-trending" role="tabpanel"><div class="trending-posts" id="trending-posts">' + renderLoadingSpinner() + '</div></div>'
     : state.tab === 'news'
       ? '<div class="explore-panel active" id="explore-panel-news" role="tabpanel"><div class="news-trends" id="news-trends">' + renderLoadingSpinner() + '</div></div>'
-      : `<div class="explore-panel active" id="explore-panel-${state.tab}" role="tabpanel">${renderEmptyState(t('検索機能は準備中です'), '🔎')}</div>`}`;
+      : `<div class="explore-panel active" id="explore-panel-${state.tab}" role="tabpanel">${renderEmptyState(t('検索機能は準備中です'), 'search')}</div>`}`;
   container.innerHTML = `
     <div class="explore-page">
        <div class="page-header"><h2 class="page-title">${t('探す')}</h2></div>
@@ -694,7 +694,7 @@ async function loadExploreNews(options: LoadExploreNewsOptions = {}): Promise<vo
       }
     } catch (_) {}
     if (window.location.hash !== routeHash) return;
-    container.innerHTML = renderEmptyState(t('ニュースを取得できませんでした'), '📰');
+    container.innerHTML = renderEmptyState(t('ニュースを取得できませんでした'), 'article');
     container.setAttribute('aria-busy', 'false');
   }
 }
@@ -789,7 +789,7 @@ export async function renderNotificationsPage() {
       const visible = active.types ? notifs.filter(n => active.types.includes(n.type)) : notifs;
       if (!list || !hasLoadedNotifications) return;
       if (visible.length === 0) {
-        list.innerHTML = renderEmptyState(t('通知はありません'), '🔔');
+        list.innerHTML = renderEmptyState(t('通知はありません'), 'notifications');
         updateLoadMoreButton();
         return;
       }
@@ -838,7 +838,7 @@ export async function renderNotificationsPage() {
   } catch (e) {
     if (window.location.hash === routeHash) {
       const list = document.getElementById('notifications-list');
-      if (list) list.innerHTML = renderEmptyState(t('読み込みエラー'), '😵');
+      if (list) list.innerHTML = renderEmptyState(t('読み込みエラー'), 'warning');
     }
   }
 }
@@ -862,7 +862,7 @@ export async function renderPostDetailPage(params: PageParams = {}): Promise<voi
     const post = await getPostById(postId);
     if (window.location.hash !== routeHash) return;
     if (!post) {
-      container.innerHTML = renderEmptyState(t('投稿が見つかりません'), '📝');
+      container.innerHTML = renderEmptyState(t('投稿が見つかりません'), 'description');
       return;
     }
     const enriched = await enrichPosts([post], currentUser?.uid || '');
@@ -1035,7 +1035,7 @@ export async function renderPostDetailPage(params: PageParams = {}): Promise<voi
       document.getElementById('detail-replying-to')?.classList.add('hidden');
     });
   } catch (e) {
-    container.innerHTML = renderEmptyState(t('読み込みエラー'), '😵');
+    container.innerHTML = renderEmptyState(t('読み込みエラー'), 'warning');
   }
 }
 
@@ -1061,7 +1061,7 @@ export async function renderFollowersPage(params: PageParams = {}): Promise<void
     const users = await getFollowers(targetUid);
     const list = document.getElementById('user-list-content');
     if (users.length === 0) {
-      list.innerHTML = renderEmptyState(t('フォロワーはいません'), '👤');
+      list.innerHTML = renderEmptyState(t('フォロワーはいません'), 'person');
       return;
     }
     let html = '';
@@ -1072,7 +1072,7 @@ export async function renderFollowersPage(params: PageParams = {}): Promise<void
     list.innerHTML = html;
     setupUserListActions(list);
   } catch (e) {
-    document.getElementById('user-list-content').innerHTML = renderEmptyState(t('読み込みに失敗しました'), '😵');
+    document.getElementById('user-list-content').innerHTML = renderEmptyState(t('読み込みに失敗しました'), 'warning');
   }
 }
 
@@ -1094,7 +1094,7 @@ export async function renderFollowingPage(params: PageParams = {}): Promise<void
     const users = await getFollowing(targetUid);
     const list = document.getElementById('user-list-content');
     if (users.length === 0) {
-      list.innerHTML = renderEmptyState(t('フォロー中はいません'), '👤');
+      list.innerHTML = renderEmptyState(t('フォロー中はいません'), 'person');
       return;
     }
     let html = '';
@@ -1105,7 +1105,7 @@ export async function renderFollowingPage(params: PageParams = {}): Promise<void
     list.innerHTML = html;
     setupUserListActions(list);
   } catch (e) {
-    document.getElementById('user-list-content').innerHTML = renderEmptyState(t('読み込みに失敗しました'), '😵');
+    document.getElementById('user-list-content').innerHTML = renderEmptyState(t('読み込みに失敗しました'), 'warning');
   }
 }
 
@@ -1176,7 +1176,7 @@ export async function renderFriendsListPage(params: PageParams = {}): Promise<vo
     }
     const list = document.getElementById('user-list-content');
     if (allUsers.length === 0) {
-      list.innerHTML = renderEmptyState(t('友達はいません'), '👤');
+      list.innerHTML = renderEmptyState(t('友達はいません'), 'person');
       return;
     }
     let html = '';
@@ -1187,7 +1187,7 @@ export async function renderFriendsListPage(params: PageParams = {}): Promise<vo
     list.innerHTML = html;
     setupUserListActions(list);
   } catch (e) {
-    document.getElementById('user-list-content').innerHTML = renderEmptyState(t('読み込みに失敗しました'), '😵');
+    document.getElementById('user-list-content').innerHTML = renderEmptyState(t('読み込みに失敗しました'), 'warning');
   }
 }
 
