@@ -50,11 +50,11 @@
     "media:vercel-gate": "npm run media:ci && node scripts/verify-production-media-health.mjs"
   },
   "dependencies": {
-    "better-auth": "1.6.24",
+    "better-auth": "1.7.32",
     "drizzle-orm": "0.45.2",
     "react": "19.2.6",
     "react-dom": "19.2.6",
-    "zod": "4.1.12"
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "1.53.0",
@@ -85,4 +85,3 @@
     "wrangler": "4.124.0"
   }
 }
-
