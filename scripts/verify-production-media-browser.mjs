@@ -100,14 +100,17 @@ try {
   const postURL = `${baseURL}/#/post/${encodeURIComponent(videoPostId)}`;
   async function playProductionVideo(navigate = true) {
     if (navigate) await page.goto(postURL, { waitUntil: 'domcontentloaded', timeout: 45000 });
-    const playButton = page.locator('button[data-action="load-video"]');
-    await playButton.first().waitFor({ state: 'visible', timeout: 30000 });
-    await playButton.first().click();
-    await page.waitForFunction(() => {
-      const video = document.querySelector('video');
+    const escapedId = await page.evaluate(id => CSS.escape(id), videoPostId);
+    const player = `#post-detail-container .post-video[data-post-id="${escapedId}"]`;
+    const playButton = page.locator(`${player} button[data-action="load-video"]`);
+    await playButton.waitFor({ state: 'visible', timeout: 30000 });
+    await playButton.click();
+    const videoSelector = `${player} video`;
+    await page.waitForFunction(selector => {
+      const video = document.querySelector(selector);
       return video instanceof HTMLVideoElement && video.readyState >= 2 && video.currentTime > 0 && !video.paused;
-    }, null, { timeout: 20000 });
-    return page.locator('video').first().evaluate(video => ({
+    }, videoSelector, { timeout: 20000 });
+    return page.locator(videoSelector).evaluate(video => ({
       path: new URL(video.currentSrc).pathname,
       readyState: video.readyState,
       paused: video.paused,
