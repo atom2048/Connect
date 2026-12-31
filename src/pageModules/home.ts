@@ -15,7 +15,7 @@ import {
   logout,
 } from '../auth.ts';
 import {
-  getUserProfile, getDisplayUserProfile, getDisplayUserProfilesByIds, prefetchPostVideoURL, prefetchPostMediaURL, resolveCommentMediaURL, getPostViewerStates, enrichCommentRecords, updateUserProfile, createUserProfile,
+  getUserProfile, getDisplayUserProfile, getDisplayUserProfilesByIds, getPostAuthorProfilesByIds, prefetchPostVideoURL, prefetchPostMediaURL, resolveCommentMediaURL, getPostViewerStates, enrichCommentRecords, updateUserProfile, createUserProfile,
   getFeedPosts, type ContentCursor, getUserPosts, getPostById, createPost, createPostThread, createQuotePost, createQuoteThread, getQuoteSource, toggleCommentRepost, updatePost, deletePost,
   toggleLike, hasLiked, getComments, getCommentsPage, addComment, deleteComment,
   searchUsers, getAllUsers,
@@ -390,7 +390,7 @@ async function enrichPosts(posts: FeedPostViewModel[], currentUserId = '', initi
   await waitForInitialLoadDebugStep();
   throwIfFeedAborted(signal);
   const [profiles, states] = await Promise.all([
-    getDisplayUserProfilesByIds(authorIds, { timeoutMs: 2500, signal }),
+    getPostAuthorProfilesByIds(authorIds, signal),
     viewerStates,
   ]);
   throwIfFeedAborted(signal);

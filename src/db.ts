@@ -523,6 +523,45 @@ export async function getDisplayUserProfilesByIds(userIds: string[], deadline: P
   return mergeProfilesWithLatestProjection(storedProfiles, latestById);
 }
 
+function currentPostAuthor(uid: string, profile: Record<string, unknown> | undefined): UserProfileRecord | null {
+  const displayName = stringValue(profile?.displayName);
+  const username = stringValue(profile?.username);
+  const avatarColor = stringValue(profile?.avatarColor);
+  const photoURL = stringValue(profile?.avatarUrl);
+  // An empty Worker avatar can still have an image in the legacy profile.
+  if (!displayName.trim() || !username.trim() || !avatarColor.trim() || !photoURL.startsWith('/media/')
+    || photoURL === '/media/legacy' || photoURL.startsWith('/media/legacy/')) return null;
+  return { id: uid, uid, displayName, username, avatarColor, photoURL };
+}
+
+/** Read the fields shown on timeline posts without loading the full account. */
+export async function getPostAuthorProfilesByIds(userIds: string[], signal?: AbortSignal): Promise<Record<string, UserProfileRecord | null>> {
+  const uniqueIds = [...new Set(userIds.filter(Boolean))];
+  if (!uniqueIds.length || signal?.aborted) return {};
+
+  const timeoutMs = 2500;
+  const deadline = Date.now() + timeoutMs;
+  const projection = withTimeout(readLatestProfileProjections(uniqueIds), timeoutMs, signal)
+    .catch((): Record<string, Record<string, unknown>> => ({}));
+  // Start legacy reads if the Worker is slow. Keep the original total budget
+  // and use the Worker result if it arrives while those reads are in progress.
+  const early = await withTimeout(projection, 650, signal).catch((): null => null);
+  if (signal?.aborted) return {};
+  const authors: Record<string, UserProfileRecord> = Object.create(null);
+  const legacyIds = uniqueIds.filter(uid => {
+    const author = currentPostAuthor(uid, early?.[uid]);
+    if (author) authors[uid] = author;
+    return !author;
+  });
+  if (!legacyIds.length) return authors;
+
+  const [stored, latest] = await Promise.all([
+    getUserProfilesByIds(legacyIds, { fresh: true, timeoutMs: Math.max(0, deadline - Date.now()), signal }),
+    projection,
+  ]);
+  return { ...await mergeProfilesWithLatestProjection(stored, latest), ...authors };
+}
+
 async function readViewerDocs(collectionName: string, docIds: string[], cachePrefix: string): Promise<Set<string>> {
   const foundDocs = new Set<string>();
   const missing: string[] = [];
