@@ -4,6 +4,10 @@ import { chromium } from 'playwright';
 const base = new URL(process.env.CONNECT_BASE_URL ?? 'https://sns-app-ashen.vercel.app');
 const repetitions = Number(process.env.CONNECT_PERF_RUNS ?? 5);
 if (!Number.isSafeInteger(repetitions) || repetitions < 3) throw new Error('CONNECT_PERF_RUNS must be an integer of at least 3.');
+const diagnosticWindowMs = Number(process.env.CONNECT_LCP_DIAGNOSTIC_MS ?? 0);
+if (!Number.isSafeInteger(diagnosticWindowMs) || diagnosticWindowMs < 0 || diagnosticWindowMs > 10000) {
+  throw new Error('CONNECT_LCP_DIAGNOSTIC_MS must be an integer from 0 to 10000.');
+}
 if (base.search || base.hash || base.username || base.password) throw new Error('Supply a bare application origin.');
 const output = process.env.PERFORMANCE_OUTPUT_PATH;
 if (!output) throw new Error('PERFORMANCE_OUTPUT_PATH is required.');
@@ -23,10 +27,20 @@ async function recordNavigation(page, label) {
     const navigation = performance.getEntriesByType('navigation')[0];
     const paint = performance.getEntriesByName('first-contentful-paint')[0];
     const resources = performance.getEntriesByType('resource');
+    const apiTiming = resources.flatMap(entry => {
+      const url = new URL(entry.name);
+      if (url.origin !== location.origin) return [];
+      const category = url.pathname === '/api/content' ? 'content'
+        : /^\/api\/profiles(?:\/[^/]+)?$/.test(url.pathname) ? 'profile'
+        : null;
+      return category ? [{ category, start: entry.startTime, end: entry.responseEnd }] : [];
+    });
     return {
       ttfb: navigation.responseStart - navigation.startTime,
       fcp: paint?.startTime ?? null,
       lcp: window.connectLab.lcp,
+      lcpCandidate: window.connectLab.lcpCandidate,
+      apiTiming,
       cls: window.connectLab.cls,
       longTasks: window.connectLab.longTasks.length,
       observedBlockingMs: paint ? window.connectLab.longTasks.filter(entry => entry.startTime >= paint.startTime)
@@ -51,7 +65,14 @@ async function recordNavigation(page, label) {
       sampleEndMs: now,
     };
   });
-  return { cache: label, ...data };
+  const diagnostic = diagnosticWindowMs
+    ? await page.evaluate(async (windowMs) => {
+        await new Promise(resolve => setTimeout(resolve, windowMs));
+        const { lcp, lcpCandidate } = window.connectLab;
+        return { lcp, lcpCandidate, sampleEndMs: performance.now() };
+      }, diagnosticWindowMs)
+    : null;
+  return { cache: label, ...data, diagnostic };
 }
 
 const samples = [];
@@ -61,13 +82,20 @@ try {
       const context = await browser.newContext({ viewport: profile.viewport });
       try {
         await context.addInitScript(() => {
-          const metrics = { lcp: null, cls: 0, longTasks: [] };
+          const metrics = { lcp: null, lcpCandidate: null, cls: 0, longTasks: [] };
           window.connectLab = metrics;
           const observe = (type, onEntry) => {
             if (!PerformanceObserver.supportedEntryTypes.includes(type)) return;
             new PerformanceObserver(list => list.getEntries().forEach(onEntry)).observe({ type, buffered: true });
           };
-          observe('largest-contentful-paint', entry => { metrics.lcp = entry.startTime; });
+          observe('largest-contentful-paint', entry => {
+            metrics.lcp = entry.startTime;
+            const element = entry.element;
+            const region = element?.closest('#feed-posts') ? 'feed-post'
+              : element?.closest('.guest-cta-card') ? 'guest-call-to-action'
+              : 'other';
+            metrics.lcpCandidate = { region, tag: element?.tagName ?? null, size: entry.size };
+          });
           let windowStart = 0;
           let lastShift = 0;
           let sessionSum = 0;
@@ -109,6 +137,6 @@ try {
   await browser.close();
 }
 
-await writeFile(output, JSON.stringify({ origin: base.origin, capturedAt: new Date().toISOString(), profiles, samples }, null, 2));
+await writeFile(output, JSON.stringify({ origin: base.origin, capturedAt: new Date().toISOString(), diagnosticWindowMs, profiles, samples }, null, 2));
 console.log(`Saved ${samples.filter(sample => !sample.error).length} successful navigations to ${output}.`);
 if (samples.some(sample => sample.error)) process.exitCode = 1;
