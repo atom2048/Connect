@@ -2,6 +2,7 @@ import { showAppToast } from '../appToast.ts';
 import { materialSymbol } from '../materialSymbols.ts';
 import { deleteDraftMedia, readDraftMedia, saveDraftMedia } from '../postDraftMedia.ts';
 import { bindCommentComposer } from '../commentComposer.ts';
+import { getCommentCount, mutateCommentCount } from '../commentCounts.ts';
 import { getState, setState } from '../state.ts';
 import { escapeHtml, formatTime, formatRelativeTime, getFirebaseErrorMessage, isIndexError, getFirestoreIndexUrl, normalizeProfileBio } from '../utils.ts';
 import { t } from '../i18n.ts';
@@ -437,12 +438,13 @@ async function enrichComments(comments: CommentViewModel[], currentUserId = ''):
 }
 
 function renderCommentThread(comments: CommentViewModel[]): string {
+  const commentIds = new Set(comments.map(comment => comment.id));
   if (!comments.length) return '';
 
   const childrenByParent: Map<string, CommentViewModel[]> = new Map();
   const topLevel: CommentViewModel[] = [];
   comments.forEach((comment: CommentViewModel) => {
-    if (comment.parentId) {
+    if (comment.parentId && commentIds.has(comment.parentId)) {
       const replies = childrenByParent.get(comment.parentId) || [];
       replies.push(comment);
       childrenByParent.set(comment.parentId, replies);
@@ -2876,7 +2878,7 @@ function openPostInsightsModal(post: FeedPostViewModel): void {
           <div class="insight-grid">
             <div><strong>${post.viewCount || 0}</strong><span>${t('表示回数')}</span></div>
             <div><strong>${post.likesCount || 0}</strong><span>${t('いいね')}</span></div>
-            <div><strong>${post.commentsCount || 0}</strong><span>${t('コメント')}</span></div>
+            <div><strong data-comment-count-for="${escapeHtml(post.id || '')}">${getCommentCount(post.id || '', post.commentsCount)}</strong><span>${t('コメント')}</span></div>
             <div><strong>${post.repostsCount || 0}</strong><span>${t('リポスト')}</span></div>
             <div><strong>${post.profileClickCount || 0}</strong><span>${t('プロフィールクリック')}</span></div>
           </div>
@@ -4107,7 +4109,7 @@ function setupInfiniteScroll() {
   }
 }
 
-export function appendSavedComment(list: HTMLElement, comment: CommentViewModel, onDelete: () => Promise<void>, onReply: (scope: ParentNode) => void): void {
+export function appendSavedComment(list: HTMLElement, comment: CommentViewModel, onDelete: (commentId: string) => void, onReply: (scope: ParentNode) => void): void {
   const thread = document.createElement('div');
   thread.className = 'comment-thread';
   thread.innerHTML = renderComment(toRenderComment(comment), toRenderProfile(getState('userProfile')));
@@ -4332,23 +4334,32 @@ export function setupCommentEditButtons(
 }
 
 
-export function setupCommentDeleteButtons(container: HTMLElement | null, onDeleted?: () => void | Promise<void>): void {
+export function removeSavedComment(list: HTMLElement, commentId: string): void {
+  const thread = list.querySelector(`.comment[data-comment-id="${CSS.escape(commentId)}"]`)?.closest('.comment-thread');
+  if (!thread) return;
+  const replies = thread.querySelector(':scope > .comment-replies');
+  thread.replaceWith(...Array.from(replies?.children || []));
+}
+
+export function setupCommentDeleteButtons(container: HTMLElement | null, onDeleted: (commentId: string) => void): void {
   if (!container) return;
   container.querySelectorAll<AppDomElement>('[data-action="delete-comment"]').forEach(btn => {
     btn.addEventListener('click', async () => {
       const currentUser = getState('user');
-      if (!currentUser) return;
-      const commentId = btn.dataset.commentId;
-      if (!commentId) return;
-      if (!await confirmAppAction(t('このコメントを削除しますか？'))) return;
+      const { commentId, postId } = btn.dataset;
+      if (!currentUser || !commentId || !postId || btn.disabled) return;
       btn.disabled = true;
       try {
-        await deleteComment(commentId, currentUser.uid);
-        if (onDeleted) {
-          await onDeleted();
-        } else {
-          btn.closest('.comment-thread')?.remove();
-        }
+        if (!await confirmAppAction(t('このコメントを削除しますか？'))) return;
+        if (!btn.isConnected || getState('user')?.uid !== currentUser.uid) return;
+        const deletion = mutateCommentCount(postId, `delete:${commentId}`, -1, async () => ({
+          value: undefined,
+          change: -1,
+          count: await deleteComment(commentId, currentUser.uid),
+        }));
+        if (!deletion) return;
+        await deletion;
+        onDeleted(commentId);
       } catch (error) {
         showAppToast(t('コメント削除に失敗しました') + ': ' + getFirebaseErrorMessage(error), 'error');
       } finally {
@@ -4549,6 +4560,18 @@ async function openCommentModal(postId: string, postData: FeedPostViewModel | nu
   let commentsCursor: Awaited<ReturnType<typeof getCommentsPage>>['cursor'] = null;
   let hasMoreComments = false;
   let commentsRevision = 0;
+  const deletedCommentIds = new Set<string>();
+
+  const onCommentDeleted = (commentId: string): void => {
+    if (!overlay.isConnected) return;
+    deletedCommentIds.add(commentId);
+    loadedComments = loadedComments.filter(comment => comment.id !== commentId);
+    commentsRevision++;
+    const list = overlay.querySelector<HTMLElement>('#comments-list')!;
+    removeSavedComment(list, commentId);
+    if (!loadedComments.length) list.innerHTML = renderEmptyState(t('まだコメントがありません'), 'chat_bubble');
+    if (replyToCommentId === commentId) overlay.querySelector<HTMLButtonElement>('#cancel-reply')?.click();
+  };
 
   const renderLoadedComments = async (): Promise<void> => {
     const revision = commentsRevision;
@@ -4570,7 +4593,7 @@ async function openCommentModal(postId: string, postData: FeedPostViewModel | nu
       const comment = loadedComments.find(item => item.id === commentId);
       if (comment) comment.text = text;
     });
-    setupCommentDeleteButtons(list, async () => { closeModal(); await openCommentModal(postId); });
+    setupCommentDeleteButtons(list, onCommentDeleted);
     bindCommentReplyButtons(list);
   };
 
@@ -4602,7 +4625,7 @@ async function openCommentModal(postId: string, postData: FeedPostViewModel | nu
         ${createAvatarHTML(toRenderProfile(post.author), 32)}
         <span class="comment-modal-post-name">${escapeHtml(toRenderProfile(post.author)?.displayName || '不明')}</span>
       </div>
-      <div class="comment-modal-post-text">${renderExpandablePostText(post.text || '', { expanded: true, postId })}</div>
+    <div class="comment-modal-post-text">${renderExpandablePostText(post.text || '', { expanded: true, postId })}</div>
     </div>
     <div class="comments-list" id="comments-list"></div>
     <button type="button" class="btn btn-secondary btn-sm comments-load-more hidden" id="comments-load-more">${t('さらにコメントを読み込む')}</button>
@@ -4676,7 +4699,7 @@ async function openCommentModal(postId: string, postData: FeedPostViewModel | nu
       if (loadedComments.some(item => item.id === comment.id)) return;
       loadedComments = [...loadedComments, comment];
       commentsRevision++;
-      appendSavedComment(getEl('comments-list'), comment, async () => { closeModal(); await openCommentModal(postId); }, bindCommentReplyButtons);
+      appendSavedComment(getEl('comments-list'), comment, onCommentDeleted, bindCommentReplyButtons);
     },
     onError: message => showAppToast(message, 'error'),
   }) : undefined;
@@ -4688,7 +4711,7 @@ async function openCommentModal(postId: string, postData: FeedPostViewModel | nu
     try {
       const nextPage = await getCommentsPage(postId, 30, commentsCursor);
       const existingCommentIds = new Set(loadedComments.map(comment => comment.id));
-      const uniqueComments = nextPage.comments.filter(comment => !existingCommentIds.has(comment.id));
+      const uniqueComments = nextPage.comments.filter(comment => !existingCommentIds.has(comment.id) && !deletedCommentIds.has(comment.id));
       if (!overlay.isConnected) return;
       loadedComments = [...loadedComments, ...uniqueComments];
       commentsRevision++;
@@ -4716,7 +4739,7 @@ async function openCommentModal(postId: string, postData: FeedPostViewModel | nu
       const firstPage = await getCommentsPage(postId, 30);
       if (!overlay.isConnected || getState('user')?.uid !== currentUser?.uid) return;
       const savedIds = new Set(firstPage.comments.map(comment => comment.id));
-      loadedComments = [...firstPage.comments, ...loadedComments.filter(comment => !savedIds.has(comment.id))];
+      loadedComments = [...firstPage.comments.filter(comment => !deletedCommentIds.has(comment.id)), ...loadedComments.filter(comment => !savedIds.has(comment.id))];
       commentsRevision++;
       commentsCursor = firstPage.cursor;
       hasMoreComments = firstPage.hasMore;

@@ -3994,7 +3994,10 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   background: transparent;
   color: var(--muted);
   border-radius: var(--radius-sm);
-  padding: 10px 8px;
+  min-inline-size: 0;
+  min-block-size: 48px;
+  padding: 8px 4px;
+  white-space: nowrap;
   font-size: 13px;
   font-weight: 900;
 }
@@ -4075,12 +4078,14 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .news-article-card small { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 520px) {
   .explore-tabs {
-    display: flex;
-    overflow-x: auto;
-    scrollbar-width: none;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.22fr) minmax(0, 1.12fr) minmax(0, .84fr) minmax(0, 1.12fr);
+    gap: 2px;
+    padding: 4px;
   }
-  .explore-tabs::-webkit-scrollbar { display: none; }
-  .explore-tab { min-width: max-content; padding-inline: 12px; }
+  .explore-tab {
+    padding-inline: 2px;
+    font-size: clamp(12px, 3.2vw, 13px);
+  }
   .news-article-grid { grid-template-columns: 1fr; }
   .news-detail-body h3 { font-size: 18px; }
 }
@@ -4891,13 +4896,11 @@ select:focus {
 .news-article-card img {
   border-radius: var(--radius-sm);
 }
-.explore-tabs,
 .feed-tabs,
 .notification-filters,
 .profile-tabs {
   gap: var(--space-2);
 }
-.explore-tab,
 .feed-tab,
 .profile-tab,
 .notification-filter {

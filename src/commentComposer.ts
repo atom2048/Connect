@@ -1,10 +1,11 @@
 import { deleteDraftMedia, readDraftMedia, saveDraftMedia } from './postDraftMedia.ts';
-import { addComment, createNotification, prepareAttachmentFile, uploadAttachmentFile, uploadComposerAttachments } from './db.ts';
+import { mutateCommentCount } from './commentCounts.ts';
+import { addComment, createNotification, getPostsByIds, prepareAttachmentFile, uploadAttachmentFile, uploadComposerAttachments } from './db.ts';
 import { createPostMediaStoragePath, detectAttachmentKind, getAttachmentValidationError, sniffAttachmentMimeType } from './attachments.ts';
 import { t } from './i18n.ts';
 import { escapeHtml } from './utils.ts';
 
-type SavedComment = Awaited<ReturnType<typeof addComment>>;
+type SavedComment = Awaited<ReturnType<typeof addComment>>['comment'];
 
 export function bindCommentComposer(options: {
   input: HTMLTextAreaElement;
@@ -127,7 +128,6 @@ export function bindCommentComposer(options: {
     sending = true;
     submit.disabled = attach.disabled = input.readOnly = true;
     const parent = options.getParent();
-    let created: SavedComment;
     async function persistDraft() {
       const id = draftId;
       writeDraft();
@@ -140,9 +140,10 @@ export function bindCommentComposer(options: {
       await writeMedia();
       return addComment({ id, postId, userId: authorId, text, attachments: prepared, parentId: parent?.id });
     }
-    try {
+    const save = mutateCommentCount(postId, `add:${draftId}`, 1, async () => {
+      let result: Awaited<ReturnType<typeof addComment>>;
       try {
-        created = await persistDraft();
+        result = await persistDraft();
       } catch (error) {
         if (!(error instanceof Error) || error.message !== 'comment_media_expired' || !files.length) throw error;
         const retryKey = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('comment-media-retry:' + draftId));
@@ -150,8 +151,15 @@ export function bindCommentComposer(options: {
         prepared = undefined;
         writeDraft();
         await writeMedia();
-        created = await persistDraft();
+        result = await persistDraft();
       }
+      const post = result.inserted ? undefined : await getPostsByIds([postId]).then(posts => posts[0], (): undefined => undefined);
+      return { value: result.comment, change: result.inserted ? 1 : 0, count: post?.commentsCount };
+    });
+    let created: SavedComment;
+    try {
+      if (!save) return;
+      created = await save;
     } catch (error) {
       console.error('Comment submission failed', error instanceof Error ? error.name : '');
       options.onError(t('コメント投稿に失敗しました'));

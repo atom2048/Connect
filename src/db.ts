@@ -6,6 +6,7 @@ import {
 } from 'firebase/firestore';
 import type { DocumentSnapshot, FieldValue, FirestoreData, QueryConstraint, QueryDocumentSnapshot, QuerySnapshot } from 'firebase/firestore';
 import { app, auth, db } from './firebase.ts';
+import { beginCommentCountRead, reconcileCommentCounts } from './commentCounts.ts';
 import { ACTIVE_NOTIFICATION_TYPES, isActiveNotificationType, shouldCreateNotification } from './notificationDomain.ts';
 import { extractHashtagKeys } from './searchDomain.ts';
 import { generateAvatarColor } from './utils.ts';
@@ -1468,6 +1469,7 @@ function canViewPost(post: (Pick<PostRecord, 'scheduledAt' | 'visibility' | 'use
 export type ContentCursor = { id: string; seconds: number; nanoseconds: number };
 
 async function readContent(input: Record<string, unknown>): Promise<{ posts?: unknown[]; comments?: unknown[]; cursor?: ContentCursor | null }> {
+  const countRead = beginCommentCountRead();
   const user = auth.currentUser;
   const headers = new Headers({ 'Content-Type': 'application/json' });
   if (user) headers.set('Authorization', `Bearer ${await user.getIdToken()}`);
@@ -1477,7 +1479,9 @@ async function readContent(input: Record<string, unknown>): Promise<{ posts?: un
     error.status = response.status;
     throw error;
   }
-  return response.json();
+  const payload = await response.json();
+  if (Array.isArray(payload.posts)) reconcileCommentCounts(payload.posts, countRead);
+  return payload;
 }
 
 export async function resolveLegacyMediaURL(postId: string, source: string, commentId?: string): Promise<string> {
@@ -1537,6 +1541,7 @@ export type SearchPostPage = {
 };
 
 export async function searchPosts(queryText: string, limitCount = 20, cursor: string | null = null, authorId?: string): Promise<SearchPostPage> {
+  const countRead = beginCommentCountRead();
   const currentUser = auth.currentUser;
   if (!currentUser) throw new Error('ログインが必要です');
   const response = await fetch('/api/search/posts', {
@@ -1556,6 +1561,7 @@ export async function searchPosts(queryText: string, limitCount = 20, cursor: st
     throw error;
   }
   const items: unknown[] = Array.isArray(payload.items) ? payload.items : [];
+  reconcileCommentCounts(items, countRead);
   return {
     posts: items.filter(isRecord).map(item => toPostRecord(item, stringValue(item.id))),
     cursor: typeof payload.nextCursor === 'string' ? payload.nextCursor : null,
@@ -2094,7 +2100,7 @@ export async function getUserBookmarks(userId: string, limitCount = 50): Promise
 /**
  * コメントを追加
  */
-export async function addComment(data: CreateCommentInput): Promise<CommentRecord> {
+export async function addComment(data: CreateCommentInput): Promise<{ comment: CommentRecord; inserted: boolean }> {
   const comment = {
     postId: data.postId,
     userId: data.userId,
@@ -2118,11 +2124,11 @@ export async function addComment(data: CreateCommentInput): Promise<CommentRecor
       const record = existing.data();
       if (record.userId !== data.userId || record.postId !== data.postId
         || (record.parentId || null) !== comment.parentId) throw new Error('comment_submission_conflict');
-      return toComment(record, existing.id) as CommentRecord;
+      return { comment: toComment(record, existing.id) as CommentRecord, inserted: false };
     }
     transaction.set(docRef, comment);
     transaction.update(doc(db, 'posts', data.postId), { commentsCount: increment(1) });
-    return { ...comment, id: docRef.id, createdAt: Timestamp.now() } as CommentRecord;
+    return { comment: { ...comment, id: docRef.id, createdAt: Timestamp.now() } as CommentRecord, inserted: true };
   }).catch(async (error: unknown) => {
     const code = (error as { code?: string })?.code;
     if (data.id && comment.attachments.length && code === 'permission-denied' && auth.currentUser?.uid === data.userId) {
@@ -2163,10 +2169,10 @@ export async function updateComment(commentId: string, userId: string, data: Upd
   return toComment({ ...current, ...patch }, commentId) as CommentRecord;
 }
 
-export async function deleteComment(commentId: string, userId: string): Promise<void> {
+export async function deleteComment(commentId: string, userId: string): Promise<number | undefined> {
   const commentRef = doc(db, 'comments', commentId);
   let attachmentsToCleanup: Attachment[] = [];
-  await runTransaction(db, async (transaction) => {
+  const count = await runTransaction(db, async (transaction) => {
     const commentSnap = await transaction.get(commentRef);
     if (!commentSnap.exists()) throw new Error('Comment not found');
     const data = commentSnap.data();
@@ -2178,11 +2184,14 @@ export async function deleteComment(commentId: string, userId: string): Promise<
 
     transaction.delete(commentRef);
     if (postRef && postSnap?.exists()) {
-      const currentCount = numberValue(postSnap.data().commentsCount);
-      transaction.update(postRef, { commentsCount: Math.max(0, currentCount - 1) });
+      const nextCount = Math.max(0, numberValue(postSnap.data().commentsCount) - 1);
+      transaction.update(postRef, { commentsCount: nextCount });
+      return nextCount;
     }
+    return undefined;
   });
-  await deleteAttachmentFiles(attachmentsToCleanup).catch((): void => {});
+  void deleteAttachmentFiles(attachmentsToCleanup).catch((): void => {});
+  return count;
 }
 
 /**
