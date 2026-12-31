@@ -36,3 +36,13 @@ Dedicated ordinary accounts completed sign-in, session restoration after reload,
 Vercel deployment `dpl_B9LTNkefvTZzoJ5gJD9BmPgWzz8Z` on `9427cb060f213ee927f1c21dfd60f3f85d304215` deployed the active-control icons and moved push subscription code out of guest startup. It preserved service worker registration, the signed-in push settings and offline recovery. The retired story feature and polls are outside current release scope. [GitHub release gate](https://github.com/atom2048/Connect/actions/runs/52776686892)
 
 Vercel deployment `dpl_5uEdt6fHEpL72eiL3qGvDUaziAK9` on `d03d317e6291c159430f685ae44ee2c27469760f` uses current public quote sources in detail, search and profile views. Its rollback predecessor is `dpl_B9LTNkefvTZzoJ5gJD9BmPgWzz8Z`. Two dedicated users verified creation and the quoted source on the other production domain and on the author's profile. Both fixture posts were removed and their absence was verified. The local release gate passed 369 unit and contract tests and 19 browser tests. [GitHub release gate](https://github.com/atom2048/Connect/actions/runs/52778293330)
+
+## Trending release
+
+Both frontend domains serve Vercel deployment `dpl_BeKCha2qdgRGwy8bBwAXzpwAVnUK`, built from the source at `649490f6be6023ca7b589b7a7485fe49f13ad3ac`. The staged source matched all 298 uploaded tracked files. Guests and ordinary signed-in users saw up to ten recent public posts using the home feed layout on both domains. The rollback predecessor is `dpl_H8wwtfrzaqC3BKvgs6FQDSzLZcVC`. [GitHub release gate](https://github.com/atom2048/Connect/actions/runs/52821846037)
+
+## Worker dependency release
+
+Cloudflare deployment `767078ae-dcc9-4425-bf57-670217bf54e4` serves version `b2178f68-46f3-4154-b1ed-311d78ab33a4` at 100%. The uploaded bundle matched the dry-run artifact from `705d77def813bf0f2fe6b0aaef8536d20a1e99e2` and inherited all 24 bindings. The release gate passed 370 unit and contract tests and 19 browser tests. An isolated Wrangler run also verified Better Auth session creation, D1 access boundaries and R2 comment attachments.
+
+The Worker passed read-only verification at 0% with an explicit version override and then served 5% before promotion. Both production origins passed the standard Firebase account checks, image loading and video playback with range responses after promotion. For a Worker rollback, move traffic back to `102fc20c-9448-485b-a927-1e6903cadd6e`, retained at 0%. [GitHub release gate](https://github.com/atom2048/Connect/actions/runs/52824426790)

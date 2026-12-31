@@ -11,3 +11,7 @@ Keep internal threat inventories and finding details in restricted storage. Reco
 The Cloudflare Security Audit Skill full workflow has not run for this change. The local suite includes policy and media contracts. It cannot establish the number of production findings. The new Worker candidate tightens the explicit origin contract and verifies documented Firebase token claims through the existing JOSE library. The frontend candidate introduces a CSP in Report-Only mode. Review browser console violations with real Firebase sign-ins and media before enforcing it.
 
 References: [Firebase ID token requirements](https://firebase.google.com/docs/auth/admin/verify-id-tokens) and [Cloudflare Security Audit Skill](https://github.com/cloudflare/security-audit-skill).
+
+## Dependency scan
+
+For the Worker dependency release, `npm audit --omit=dev --package-lock-only` reported zero high or critical advisories and six moderate advisories for commit `705d77d`. The preceding lockfile had two high and two critical advisories. The scan covers the dependency graph reported by npm and is separate from application and infrastructure review. npm 11.7.0 resolved the targeted overrides after npm 10 failed while building the dependency tree. npm 10.9.3 installed the resulting lockfile with `npm ci`.
