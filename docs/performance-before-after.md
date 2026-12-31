@@ -170,3 +170,28 @@ The Auth and Firestore emulators ran the repository rules against synthetic post
 On the legacy production release before the change, three guest desktop navigations attempted five Firestore requests each during the 1.6-second observation window, with all Firestore requests intercepted. The current production frontend rendered the feed and trends on both domains with the same interception. The remaining observed Firestore activity was a profile read, with no view or profile-click event traffic observed. The public feed changed from 12 to 11 posts between releases, so this check is about request types and is outside the matched latency comparisons.
 
 The authenticated home also starts author profile resolution while the existing viewer-state request is still pending. The existing timeouts and fallbacks remain in place. Authenticated home and trends passed on both domains. This change did not establish a new latency baseline or a billing total.
+
+## Composer attachment previews
+
+A Windows Chromium lab run compared the old composer at `06ad5a5` with the immediate-preview implementation. The test selected the same synthetic 1600 × 1200 JPEG ten times per version after one warm-up. A capture-phase file-input listener marked selection. A mutation observer recorded when the image entered the DOM and annotated it for the browser's Element Timing API, which supplied the paint timestamp.
+
+| From the picker change event | Before | After |
+| --- | ---: | ---: |
+| Image-only selection to paint, median | 181.5 ms | 110.4 ms |
+| Image-only selection to paint, p95 | 198.5 ms | 215.6 ms |
+| Video selected before the image, image inserted into the DOM | 11.7 ms | 2.7 ms |
+| Video selected before the image, image painted | 198.4 ms | 179.7 ms |
+
+The mixed selection was measured once per version. The application produced its preview element in a few milliseconds, and four of ten updated image-only samples painted within 100 ms. Browser decode and frame scheduling limited the paint results. Chrome with Android emulation and WebKit with iPhone emulation passed the picker and attachment tests. Native chooser presentation depends on the device and browser and was not tested on physical phones.
+
+## Reuse complete timeline author projections
+
+Three alternating cold mobile Chromium runs compared the current production frontend and the integration preview using the same loopback relay and throttling. All runs rendered 11 home posts and 11 avatars. The baseline made five Firestore network requests per navigation. The preview made zero. The preview also displayed ten trending posts and ten avatars after an ordinary Firebase sign-in.
+
+| Metric | Current median | Preview median | Current min / p95 | Preview min / p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Content response to first post insertion | 2,202 ms | 877 ms | 1,157 / 2,472 ms | 361 / 1,422 ms |
+| Profile projection response to insertion | 761 ms | 128 ms | 740 / 827 ms | 125 / 159 ms |
+| Navigation to first post insertion | 8,100 ms | 7,375 ms | 8,004 / 8,228 ms | 7,296 / 8,349 ms |
+
+At three runs p95 is the maximum. These are preview and relay measurements. The fallback for missing, incomplete or slow Worker profiles is covered by local tests. The measurement excludes unrelated Firestore flows, field LCP and billing totals.

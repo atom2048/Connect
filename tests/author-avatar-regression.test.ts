@@ -112,8 +112,7 @@ describe('post author avatar regressions', () => {
     const markup = renderCreatePostForm(workerProfile);
     expect((markup.match(/data-current-user-avatar/g) || [])).toHaveLength(2);
     expect((markup.match(/src="\/media\/viewer\/profiles\/avatar_latest\.webp"/g) || [])).toHaveLength(2);
-    expect(markup).toContain('<input type="file" id="post-image-file" multiple');
-    expect(markup).not.toContain('id="post-image-file" accept=');
+    expect(markup).toContain('<input type="file" id="post-image-file" accept="image/*,video/*" multiple hidden>');
 
     const loadingMarkup = renderCreatePostForm({ uid: 'viewer', displayName: 'Aki' }, { avatarLoading: true });
     expect((loadingMarkup.match(/class="avatar-fallback avatar-image-placeholder"/g) || [])).toHaveLength(2);

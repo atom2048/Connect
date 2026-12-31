@@ -31,7 +31,7 @@ describe('social interaction UX contract', () => {
     expect(home).toContain('bindImageDropTarget(textarea)');
     expect(home).toContain("target.addEventListener('drop'");
     expect(home).toContain('attachDroppedImages(files)');
-    expect(home).toContain("fileInput.addEventListener('change'");
+    expect(home).toMatch(/bindPostAttachmentPicker\(\{\s*input: fileInput,/);
   });
 
   it('only renders comment editing for its owner and routes saves through the guarded update function', async () => {
