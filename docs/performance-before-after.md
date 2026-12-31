@@ -150,6 +150,17 @@ Five cold runs per release were repeated directly on the legacy production origi
 
 Median LCP fell 18.9% in these sequential lab runs. The mobile result remains above the target and cannot be used as a field percentile.
 
+### Offscreen feed styling experiment
+
+Four cold mobile Chromium runs per variant compared the current feed against an injected `content-visibility: auto` rule for cards after the first two, with the same 390 × 844 viewport and throttling profile. Both variants blocked Firestore transport during the experiment. All runs displayed 12 posts, and the deferred cards still supported scrolling and keyboard focus.
+
+| LCP | Current styles | Offscreen styling |
+| --- | ---: | ---: |
+| Median | 4,658 ms | 4,602 ms |
+| Min / p95 | 4,352 / 7,860 ms | 3,868 / 4,984 ms |
+
+At four runs the nearest-rank p95 is the maximum. The largest baseline sample received the content response more than three seconds later in navigation than the other baseline samples. The small median difference and request variance did not establish a repeatable rendering improvement. The experiment was not shipped.
+
 ## Composer attachment previews
 
 A Windows Chromium lab run compared the old composer at `06ad5a5` with the immediate-preview implementation. The test selected the same synthetic 1600 × 1200 JPEG ten times per version after one warm-up. A capture-phase file-input listener marked selection. A mutation observer recorded when the image entered the DOM and annotated it for the browser's Element Timing API, which supplied the paint timestamp.

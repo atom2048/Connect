@@ -2,6 +2,7 @@ import { materialSymbol } from '../materialSymbols.ts';
 import { showAppToast } from '../appToast.ts';
 import { confirmAppAction } from '../modalInteractions.ts';
 import { bindCommentComposer } from '../commentComposer.ts';
+import { getCommentCount } from '../commentCounts.ts';
 import { getState, setState } from '../state.ts';
 import { escapeHtml, formatTime, formatRelativeTime, getFirebaseErrorMessage, isIndexError, getFirestoreIndexUrl } from '../utils.ts';
 import { t } from '../i18n.ts';
@@ -43,7 +44,7 @@ import { doc, getDoc, collection, updateDoc, serverTimestamp } from 'firebase/fi
 import { toComment } from '../types/converters.ts';
 import { authorPostQuery, buildExploreRouteHash, parseExploreRouteState, type ExploreRouteState } from '../exploreRouteState.ts';
 import type { Attachment, AuthUser, Comment, Post, TimestampLike, UserProfile } from '../types/domain.ts';
-import { appendSavedComment, setupCommentDeleteButtons, setupCommentEditButtons, setupCommentLikeButtons, setupPostEventListeners } from './home.ts';
+import { appendSavedComment, removeSavedComment, setupCommentDeleteButtons, setupCommentEditButtons, setupCommentLikeButtons, setupPostEventListeners } from './home.ts';
 import { isSearchReady } from '../searchReadiness.ts';
 
 
@@ -243,10 +244,11 @@ async function enrichComments(comments: DbComment[], currentUserId = ''): Promis
 function renderCommentThread(comments: EnrichedComment[]): string {
   if (!comments.length) return '';
 
+  const commentIds = new Set(comments.map(comment => comment.id));
   const childrenByParent = new Map<string, EnrichedComment[]>();
   const topLevel: EnrichedComment[] = [];
   comments.forEach(comment => {
-    if (comment.parentId) {
+    if (comment.parentId && commentIds.has(comment.parentId)) {
       const replies = childrenByParent.get(comment.parentId) || [];
       replies.push(comment);
       childrenByParent.set(comment.parentId, replies);
@@ -862,6 +864,8 @@ export async function renderPostDetailPage(params: PageParams = {}): Promise<voi
 
     const firstCommentsPage = await getCommentsPage(postId, 30);
     let loadedComments = [...firstCommentsPage.comments];
+    const deletedCommentIds = new Set<string>();
+    let commentsRevision = 0;
     let commentsCursor = firstCommentsPage.cursor;
     let hasMoreComments = firstCommentsPage.hasMore;
     const notificationCommentId = new URLSearchParams(window.location.hash.split('?')[1] || '').get('commentId');
@@ -886,11 +890,10 @@ export async function renderPostDetailPage(params: PageParams = {}): Promise<voi
         ? `<p class="no-comments">${t('コメントはまだありません')}</p>`
         : renderCommentThread(enrichedComments);
     };
-    const detailCommentsCount = () => Math.max(Number(detailPost.commentsCount || 0), loadedComments.length);
     const commentsHtml = await renderDetailCommentsHtml();
     if (window.location.hash !== routeHash) return;
     let html = renderPostCard(toRenderPost(detailPost), detailPost.author, detailPost.liked, detailPost.reposted, { detail: true });
-    html += `<div class="comments-section"><h3 id="detail-comments-heading">${t('コメント')} (${detailCommentsCount()})</h3><div id="detail-comments-list">${commentsHtml}</div><button type="button" class="btn btn-secondary btn-sm comments-load-more ${hasMoreComments ? '' : 'hidden'}" id="detail-comments-load-more">${t('さらにコメントを読み込む')}</button>`;
+    html += `<div class="comments-section"><h3 id="detail-comments-heading">${t('コメント')} (<span data-comment-count-for="${escapeHtml(postId)}">${getCommentCount(postId, detailPost.commentsCount)}</span>)</h3><div id="detail-comments-list">${commentsHtml}</div><button type="button" class="btn btn-secondary btn-sm comments-load-more ${hasMoreComments ? '' : 'hidden'}" id="detail-comments-load-more">${t('さらにコメントを読み込む')}</button>`;
     html += currentUser ? `      <div class="add-comment">
         <div class="replying-to hidden" id="detail-replying-to">
           <span id="detail-replying-to-text"></span>
@@ -913,11 +916,21 @@ export async function renderPostDetailPage(params: PageParams = {}): Promise<voi
     const detailContainer = document.getElementById('post-detail-container');
     if (detailContainer) detailContainer.innerHTML = html;
     else container.innerHTML = `<div class="post-detail-page" id="post-detail-container">${html}</div>`;
+    const detailCommentList = container.querySelector<HTMLElement>('#detail-comments-list')!;
     if (notificationCommentId) {
       requestAnimationFrame(() => document.querySelector<HTMLElement>(`.comment[data-comment-id="${CSS.escape(notificationCommentId)}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
     }
 
     let detailReplyToCommentId: string | null = null;
+    const onCommentDeleted = (commentId: string): void => {
+      if (!detailCommentList.isConnected) return;
+      deletedCommentIds.add(commentId);
+      loadedComments = loadedComments.filter(comment => comment.id !== commentId);
+      commentsRevision++;
+      removeSavedComment(detailCommentList, commentId);
+      if (!loadedComments.length) detailCommentList.innerHTML = `<p class="no-comments">${t('コメントはまだありません')}</p>`;
+      if (detailReplyToCommentId === commentId) container.querySelector<HTMLButtonElement>('#detail-cancel-reply')?.click();
+    };
 
     const bindDetailReplyButtons = (scope: ParentNode): void => {
       scope.querySelectorAll('[data-action="reply-comment"]').forEach(btn => {
@@ -942,22 +955,20 @@ export async function renderPostDetailPage(params: PageParams = {}): Promise<voi
     };
 
     const refreshDetailComments = async (): Promise<void> => {
-      const list = getElementById<HTMLElement>('detail-comments-list');
+      const revision = commentsRevision;
+      const html = await renderDetailCommentsHtml();
+      if (!detailCommentList.isConnected) return;
+      if (revision !== commentsRevision) return refreshDetailComments();
+      const list = detailCommentList;
       const loadMore = getElementById<HTMLButtonElement>('detail-comments-load-more');
-      const heading = getElementById<HTMLElement>('detail-comments-heading');
-      if (list) {
-        list.innerHTML = await renderDetailCommentsHtml();
-        setupCommentLikeButtons(list);
-        setupCommentEditButtons(list, (commentId, text) => {
-          const comment = loadedComments.find(item => item.id === commentId);
-          if (comment) comment.text = text;
-        });
-        setupCommentDeleteButtons(list, async () => {
-          await renderPostDetailPage(params);
-        });
-        bindDetailReplyButtons(list);
-      }
-      if (heading) heading.textContent = `${t('コメント')} (${detailCommentsCount()})`;
+      list.innerHTML = html;
+      setupCommentLikeButtons(list);
+      setupCommentEditButtons(list, (commentId, text) => {
+        const comment = loadedComments.find(item => item.id === commentId);
+        if (comment) comment.text = text;
+      });
+      setupCommentDeleteButtons(list, onCommentDeleted);
+      bindDetailReplyButtons(list);
       if (loadMore) {
         loadMore.classList.toggle('hidden', !hasMoreComments);
         loadMore.disabled = false;
@@ -982,12 +993,12 @@ export async function renderPostDetailPage(params: PageParams = {}): Promise<voi
         document.getElementById('detail-replying-to')?.classList.remove('hidden');
       },
       onSaved: (comment) => {
+        if (window.location.hash !== routeHash || !detailCommentList.isConnected) return;
+        if (loadedComments.some(item => item.id === comment.id)) return;
         loadedComments = [...loadedComments, comment];
+        commentsRevision++;
         document.getElementById('detail-cancel-reply')?.click();
-        const list = getElementById<HTMLElement>('detail-comments-list');
-        if (list) appendSavedComment(list, comment, () => renderPostDetailPage(params), bindDetailReplyButtons);
-        const heading = getElementById<HTMLElement>('detail-comments-heading');
-        if (heading) heading.textContent = `${t('コメント')} (${detailCommentsCount()})`;
+        appendSavedComment(detailCommentList, comment, onCommentDeleted, bindDetailReplyButtons);
       },
       onError: message => showAppToast(message, 'error'),
     });
@@ -998,9 +1009,7 @@ export async function renderPostDetailPage(params: PageParams = {}): Promise<voi
       const comment = loadedComments.find(item => item.id === commentId);
       if (comment) comment.text = text;
     });
-    setupCommentDeleteButtons(container, async () => {
-      await renderPostDetailPage(params);
-    });
+    setupCommentDeleteButtons(container, onCommentDeleted);
 
     document.getElementById('detail-comments-load-more')?.addEventListener('click', async () => {
       const button = getElementById<HTMLButtonElement>('detail-comments-load-more');
@@ -1009,7 +1018,7 @@ export async function renderPostDetailPage(params: PageParams = {}): Promise<voi
       try {
         const nextPage = await getCommentsPage(postId, 30, commentsCursor);
         const existingCommentIds = new Set(loadedComments.map(comment => comment.id));
-        const uniqueComments = nextPage.comments.filter(comment => !existingCommentIds.has(comment.id));
+        const uniqueComments = nextPage.comments.filter(comment => !existingCommentIds.has(comment.id) && !deletedCommentIds.has(comment.id));
         loadedComments = [...loadedComments, ...uniqueComments];
         commentsCursor = nextPage.cursor;
         hasMoreComments = nextPage.hasMore;

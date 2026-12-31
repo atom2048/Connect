@@ -156,6 +156,64 @@ test('opens the media picker in one click and retains the original preview while
   expect(await page.evaluate(src => fetch(src!).then(() => true, () => false), url)).toBe(false);
 });
 
+test('on Android opens the document picker before the HTML chooser and attaches both media types', async ({ page }) => {
+  const buffer = await import('node:fs/promises').then(fs => fs.readFile(videoPath));
+  await page.addInitScript(({ jpeg, clip }) => {
+    Object.defineProperty(navigator, 'userAgentData', { value: { platform: 'Android' } });
+    Object.assign(window, {
+      showOpenFilePicker(options: unknown) {
+        Object.assign(window, { directMediaOptions: options, directMediaActivated: navigator.userActivation.isActive });
+        const files = [
+          new File([new Uint8Array(jpeg)], 'android.jpg', { type: 'image/jpeg' }),
+          new File([new Uint8Array(clip)], 'android.webm', { type: 'video/webm' }),
+        ];
+        return Promise.resolve(files.map(file => ({ getFile: async () => file })));
+      },
+    });
+  }, { jpeg: Array.from(await photo), clip: Array.from(buffer) });
+  await mount(page);
+  let htmlChoosers = 0;
+  page.on('filechooser', () => { htmlChoosers++; });
+  await page.locator('#composer-fullscreen-add-media').click();
+  const preview = page.locator('#composer-fullscreen-image-previews img');
+  await expect(preview).toHaveAttribute('alt', 'android.jpg');
+  await expect.poll(() => preview.evaluate(element => (element as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  await expect(page.locator('#composer-fullscreen-video-preview-video')).toHaveAttribute('src', /^blob:/);
+  expect(htmlChoosers).toBe(0);
+  expect(await page.evaluate(() => ({
+    options: Reflect.get(window, 'directMediaOptions'),
+    activated: Reflect.get(window, 'directMediaActivated'),
+  }))).toMatchObject({ activated: true, options: {
+    id: 'connect-media', startIn: 'pictures', multiple: true,
+    types: [{ accept: { 'image/jpeg': ['.jpg', '.jpeg'], 'video/mp4': ['.mp4', '.m4v'] } }],
+  } });
+});
+
+test('on Android cancellation stays quiet and an unavailable direct picker falls back on the next tap', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'userAgentData', { value: { platform: 'Android' } });
+    Object.defineProperty(navigator, 'userActivation', { value: { isActive: false } });
+    let calls = 0;
+    Object.assign(window, {
+      showOpenFilePicker() {
+        Object.assign(window, { directMediaCalls: ++calls });
+        return Promise.reject(new DOMException('', calls === 1 ? 'AbortError' : 'NotSupportedError'));
+      },
+    });
+  });
+  await mount(page);
+  const button = page.locator('#composer-fullscreen-add-media');
+  await button.click();
+  await expect.poll(() => page.evaluate(() => Reflect.get(window, 'directMediaCalls'))).toBe(1);
+  await expect(page.getByText(/写真・動画を開けませんでした/)).toHaveCount(0);
+  await button.click();
+  await expect(page.getByText(/写真・動画を開けませんでした/)).toBeVisible();
+  const [fallback] = await Promise.all([page.waitForEvent('filechooser'), button.click()]);
+  expect(await fallback.element().getAttribute('accept')).toBe('image/*,video/*');
+  await fallback.setFiles({ name: 'fallback.jpg', mimeType: 'image/jpeg', buffer: await photo });
+  await expect(page.locator('#composer-fullscreen-image-previews img')).toHaveAttribute('alt', 'fallback.jpg');
+});
+
 test('attaches a mix of photos and video to a quote and releases URLs when its draft is discarded', async ({ page }) => {
   test.skip(baseline, 'Tests the combined quote picker.');
   await mount(page);
