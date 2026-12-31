@@ -153,6 +153,7 @@ test('a failed image reply keeps the draft and sends both attachments on retry',
       export async function prepareAttachmentFile() {}
       export async function deleteAttachmentFiles() {}
       export async function createNotification() {}
+      export async function getPostsByIds() { return []; }
       export async function uploadAttachmentFile(file, path) {
         return { name: file.name, url: '/media/' + path, storagePath: path, kind: 'image' };
       }
@@ -161,7 +162,7 @@ test('a failed image reply keeps the draft and sends both attachments on retry',
         const response = await fetch('/api/test/save-comment', { method: 'POST', body: JSON.stringify(input) });
         if (response.status === 410) throw new Error('comment_media_expired');
         if (!response.ok) throw new Error('fixture retry');
-        return response.json();
+        return { comment: await response.json(), inserted: true };
       }
     `,
   }));
@@ -170,6 +171,7 @@ test('a failed image reply keeps the draft and sends both attachments on retry',
     const { bindCommentComposer } = await import('/src/commentComposer.ts');
     const parent = document.getElementById('posts')!;
     parent.innerHTML = `<div class="comment-input-area">
+      <span data-comment-count-for="post-1">8</span>
       <textarea class="comment-input"></textarea>
       <div class="comment-input-tools">
         <input type="file" multiple hidden>
@@ -201,12 +203,14 @@ test('a failed image reply keeps the draft and sends both attachments on retry',
   await page.locator('textarea').fill('ネストされた返信');
   await page.getByRole('button', { name: '送信' }).click();
   await expect(page.getByRole('status')).toHaveText('コメント投稿に失敗しました');
+  await expect(page.locator('[data-comment-count-for="post-1"]')).toHaveText('8');
   await page.reload();
   await mountComposer();
   await expect(page.locator('textarea')).toHaveValue('ネストされた返信');
   await expect(page.locator('.comment-media-preview img')).toHaveCount(2);
   await page.getByRole('button', { name: '送信' }).click();
   await expect(page.getByRole('status')).toHaveText('saved-reply');
+  await expect(page.locator('[data-comment-count-for="post-1"]')).toHaveText('9');
   await expect(page.locator('textarea')).toHaveValue('');
   await expect(page.locator('.comment-media-preview img')).toHaveCount(0);
   expect(saves).toBe(3);

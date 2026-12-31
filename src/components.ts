@@ -1,6 +1,7 @@
 import { escapeHtml, formatTime, formatRelativeTime, getInitials, generateAvatarColor, truncateText } from './utils.ts';
 import { materialSymbol, type MaterialSymbolName } from './materialSymbols.ts';
 import { getState } from './state.ts';
+import { getCommentCount } from './commentCounts.ts';
 import { getPostContentKind } from './contentKinds.ts';
 import { t } from './i18n.ts';
 import { attachmentDisplayURL, formatFileSize } from './attachments.ts';
@@ -346,7 +347,7 @@ export function renderPostCard(post: RenderPost, author: Partial<UserProfile> | 
 
       <div class="post-stats">
         <button class="post-stat post-stat-button" data-action="view-likes" data-post-id="${post.id || ''}" type="button"><span class="like-count">${post.likesCount || 0}</span> ${t('いいね')}</button>
-        <span class="post-stat"><span class="comment-count">${post.commentsCount || 0}</span> ${t('コメント')}</span>
+        <span class="post-stat"><span class="comment-count" data-comment-count-for="${escapeHtml(post.id || '')}">${getCommentCount(post.id || '', post.commentsCount)}</span> ${t('コメント')}</span>
         <span class="post-stat"><span class="repost-count">${post.repostsCount || 0}</span> ${t('リポスト')}</span>
         <span class="post-stat post-stat-date">${fullDateStr}</span>
       </div>
