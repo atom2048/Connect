@@ -897,8 +897,10 @@ export async function renderPostDetailPage(params: PageParams = {}): Promise<voi
         </div>
         <textarea id="comment-textarea" maxlength="500" placeholder="${t('コメントを入力...')}" rows="2"></textarea>
         <div class="add-comment-tools">
-          <input type="file" id="detail-comment-file" accept="*/*" multiple style="display:none">
-          <button class="btn-icon detail-comment-attach-btn" id="detail-comment-btn-file" type="button" title="${t('ファイルを添付')}" aria-label="${t('ファイルを添付')}"><span>＋</span><span>${t('添付')}</span></button>
+          <input type="file" id="detail-comment-file" accept="image/*,video/*" multiple hidden>
+          <button class="btn-icon detail-comment-attach-btn" id="detail-comment-btn-file" type="button" title="${t('メディアを添付')}" aria-label="${t('メディアを添付')}"><span>＋</span><span>${t('メディア')}</span></button>
+          <input type="file" id="detail-comment-file-other" multiple hidden>
+          <button class="btn-icon" id="detail-comment-btn-file-other" type="button" title="${t('ファイルを添付')}" aria-label="${t('ファイルを添付')}">${t('ファイル')}</button>
           <div id="detail-comment-preview" class="comment-media-preview hidden"></div>
           <button class="btn btn-primary" id="submit-comment">${t('投稿')}</button>
         </div>
@@ -966,6 +968,8 @@ export async function renderPostDetailPage(params: PageParams = {}): Promise<voi
       input: getElementById<HTMLTextAreaElement>('comment-textarea')!,
       picker: getElementById<HTMLInputElement>('detail-comment-file')!,
       attach: getElementById<HTMLButtonElement>('detail-comment-btn-file')!,
+      attachFile: getElementById<HTMLButtonElement>('detail-comment-btn-file-other')!,
+      filePicker: container.querySelector<HTMLInputElement>('#detail-comment-file-other')!,
       preview: getElementById<HTMLElement>('detail-comment-preview')!,
       submit: getElementById<HTMLButtonElement>('submit-comment')!,
       postId, authorId: currentUser.uid, postAuthorId: detailPost.userId || '',

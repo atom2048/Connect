@@ -1,6 +1,7 @@
 import { showAppToast } from '../appToast.ts';
 import { materialSymbol } from '../materialSymbols.ts';
 import { deleteDraftMedia, readDraftMedia, saveDraftMedia } from '../postDraftMedia.ts';
+import { afterAttachmentPaint, bindAttachmentPicker, composerMediaAccept, createAttachmentPreviewURLs, measureAttachmentPreview, reconcileAttachmentPreviews, updateAttachmentVideo } from '../composerAttachments.ts';
 import { bindCommentComposer } from '../commentComposer.ts';
 import { getState, setState } from '../state.ts';
 import { escapeHtml, formatTime, formatRelativeTime, getFirebaseErrorMessage, isIndexError, getFirestoreIndexUrl, normalizeProfileBio } from '../utils.ts';
@@ -3015,6 +3016,113 @@ async function postSubmissionId(draft: PostDraft, files: File[], video: File | n
   return 'p-' + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
+type PostImagePreview = { url: string; kind: 'file' | 'gif-url'; index: number; label: string; name: string };
+
+function renderPostImagePreviews(
+  root: HTMLElement | null, items: PostImagePreview[], onRemove: (item: PostImagePreview) => void,
+  alts?: string[], onAltChanged?: (index: number, value: string) => void,
+): void {
+  if (!root) return;
+  reconcileAttachmentPreviews(root, items, item => item.url, item => {
+    const template = document.createElement('template');
+    template.innerHTML = `<div class="image-preview-item${alts ? ' image-preview-item-with-alt' : ''}">
+      <img decoding="async" alt="${escapeHtml(item.name)}">
+      <button class="preview-remove-btn" type="button" aria-label="${t('削除')}">✕</button>
+      ${item.label ? '<span class="preview-media-badge">GIF</span>' : ''}
+      ${alts ? `<button class="preview-alt-btn" type="button">ALT</button><input class="preview-alt-input" placeholder="${t('画像説明を入力')}">` : ''}
+    </div>`;
+    const element = template.content.firstElementChild as HTMLElement;
+    element.querySelector('img')!.src = item.url;
+    element.querySelector('button')!.addEventListener('click', buttonEvent => {
+      const button = buttonEvent.currentTarget as HTMLButtonElement;
+      onRemove({ ...item, index: Number(button.dataset.previewIndex) });
+    });
+    const input = element.querySelector<HTMLInputElement>('.preview-alt-input');
+    element.querySelector('.preview-alt-btn')?.addEventListener('click', () => input?.focus());
+    input?.addEventListener('input', () => {
+      onAltChanged?.(Number(input.dataset.altInput), input.value.slice(0, 280));
+    });
+    return element;
+  }, (element, item, index) => {
+    const button = element.querySelector('button')!;
+    button.dataset.previewIndex = String(item.index);
+    button.dataset.previewKind = item.kind;
+    const input = element.querySelector<HTMLInputElement>('.preview-alt-input');
+    if (!input) return;
+    input.dataset.altInput = String(index);
+    element.querySelector<HTMLButtonElement>('.preview-alt-btn')!.dataset.altIndex = String(index);
+    const alt = alts?.[index] || item.label || '';
+    if (input.value !== alt) input.value = alt;
+  });
+}
+
+function postImagePreviewItems(images: File[], gifs: string[], urls: ReturnType<typeof createAttachmentPreviewURLs>): PostImagePreview[] {
+  return [
+    ...images.map((file, index): PostImagePreview => ({
+      kind: 'file', index, url: urls.get(file), name: file.name,
+      label: resolveAttachmentMimeType(file) === 'image/gif' ? 'GIF' : '',
+    })),
+    ...gifs.map((url, index): PostImagePreview => ({ kind: 'gif-url', index, url, label: 'GIF', name: 'GIF' })),
+  ];
+}
+
+function bindPostAttachmentPicker(options: {
+  input: HTMLInputElement | null;
+  buttons: Array<HTMLElement | null>;
+  isActive: () => boolean;
+  getRevision?: () => number;
+  getImageCount: () => number;
+  addImage: (file: File) => void;
+  addVideo: (file: File) => boolean;
+  onChange: () => void;
+}): void {
+  const { input } = options;
+  if (!input) return;
+  bindAttachmentPicker(input, options.buttons, {
+    accept: composerMediaAccept,
+    isActive: options.isActive,
+    getRevision: options.getRevision,
+    sniffUnknown: true,
+    onFiles(files, start) {
+      let changed = false;
+      for (const file of files) {
+        const type = resolveAttachmentMimeType(file);
+        if (!file.size) {
+          showAppToast(t('空のファイルは添付できません'), 'error');
+          continue;
+        }
+        if (type.startsWith('video/')) {
+          if (validateUploadFile(file, input)) changed = options.addVideo(file) || changed;
+          continue;
+        }
+        if (!type.startsWith('image/')) {
+          showAppToast(t('画像・GIF・動画ファイルを選択してください'), 'error');
+          continue;
+        }
+        if (options.getImageCount() >= MAX_POST_IMAGE_COUNT) {
+          showAppToast(`${t('画像は')}${MAX_POST_IMAGE_COUNT}${t('枚までです')}`, 'error');
+          continue;
+        }
+        if (!validateUploadFile(file, input)) continue;
+        options.addImage(file);
+        changed = true;
+      }
+      if (changed) {
+        options.onChange();
+        measureAttachmentPreview(start);
+      }
+    },
+  });
+}
+
+async function assertComposerVideoDuration(file: File | null): Promise<void> {
+  if (!file) return;
+  const prepared = await prepareAttachmentFile(file, false);
+  if ((prepared.metadata.duration || 0) > MAX_VIDEO_UPLOAD_SECONDS) {
+    throw new Error(`${t('動画は')} ${MAX_VIDEO_UPLOAD_SECONDS / 60}${t('分以内にしてください')}`);
+  }
+}
+
 async function openQuoteRepostModal(postId: string, commentId = ''): Promise<void> {
   const currentUser = getState('user');
   if (!currentUser) return;
@@ -3031,16 +3139,14 @@ async function openQuoteRepostModal(postId: string, commentId = ''): Promise<voi
           <textarea class="form-input quote-repost-textarea" id="quote-repost-text" rows="4" maxlength="1000" placeholder="${t('コメントを追加して引用')}..."></textarea>
           <div class="quote-repost-toolbar">
             <div class="quote-repost-media-actions">
-              <input type="file" id="quote-repost-image-file" multiple style="display:none">
-              <button class="create-post-option quote-repost-media-btn" id="quote-repost-add-image" type="button" aria-label="${t('画像を添付')}">${materialSymbol('image')} <span>${t('画像')}</span></button>
-              <input type="file" id="quote-repost-video-file" style="display:none">
-              <button class="create-post-option quote-repost-media-btn" id="quote-repost-add-video" type="button" aria-label="${t('動画を添付')}">${materialSymbol('movie')} <span>${t('動画')}</span></button>
+              <input type="file" id="quote-repost-image-file" accept="${composerMediaAccept}" multiple hidden>
+              <button class="create-post-option quote-repost-media-btn" id="quote-repost-add-image" type="button" aria-label="${t('メディアを添付')}">${materialSymbol('image')} <span>${t('メディア')}</span></button>
             </div>
             <div class="quote-repost-count" id="quote-repost-count">0/1000</div>
           </div>
           <div id="quote-repost-image-previews" class="post-image-previews quote-repost-attachments"></div>
           <div id="quote-repost-video-preview" class="post-video-preview quote-repost-video-preview hidden">
-            <video id="quote-repost-video-preview-video" controls preload="none" playsinline></video>
+            <video id="quote-repost-video-preview-video" controls preload="metadata" playsinline></video>
             <button class="preview-remove-btn" id="quote-repost-video-remove" type="button" aria-label="${t('削除')}">${materialSymbol('close')}</button>
           </div>
           <label class="form-label">${t('予約')}
@@ -3057,11 +3163,12 @@ async function openQuoteRepostModal(postId: string, commentId = ''): Promise<voi
     </div>`;
   document.body.insertAdjacentHTML('beforeend', html);
   document.body.classList.add('quote-repost-modal-open');
-  let selectedImages: File[] = [];
-  let selectedGifUrls: string[] = [];
+  const selectedImages: File[] = [];
+  const selectedGifUrls: string[] = [];
   let selectedVideoFile: File | null = null;
   const quoteSchedule = getEl('quote-repost-scheduled');
   const hasQuoteDraftContent = () => !!((getEl('quote-repost-text')?.value || '').trim() || selectedImages.length || selectedGifUrls.length || selectedVideoFile || quoteSchedule?.value);
+  const previewURLs = createAttachmentPreviewURLs(getEl(modalId)!);
   let quoteDraftId = '';
   const saveQuoteDraft = () => savePostDraft(currentUser.uid, {
     id: quoteDraftId,
@@ -3094,6 +3201,7 @@ async function openQuoteRepostModal(postId: string, commentId = ''): Promise<voi
         quoteDraftId = '';
       }
     }
+    previewURLs.clear();
     closeModalById(modalId);
     document.body.classList.remove('quote-repost-modal-open');
   };
@@ -3104,7 +3212,6 @@ async function openQuoteRepostModal(postId: string, commentId = ''): Promise<voi
   const count = getEl('quote-repost-count');
   textarea?.addEventListener('input', () => { if (count) count.textContent = textarea.value.length + '/1000'; });
   const imageInput = getEl('quote-repost-image-file');
-  const videoInput = getEl('quote-repost-video-file');
   const imagePreviews = getEl('quote-repost-image-previews');
   const videoPreview = getEl('quote-repost-video-preview');
   const videoPreviewVideo = getEl('quote-repost-video-preview-video');
@@ -3115,68 +3222,54 @@ async function openQuoteRepostModal(postId: string, commentId = ''): Promise<voi
     statusEl.classList.toggle('hidden', !visible);
   };
   const renderQuoteImagePreviews = () => {
-    if (!imagePreviews) return;
-    const localItems = selectedImages.map((file, i) => ({ kind: 'file', index: i, url: URL.createObjectURL(file), label: resolveAttachmentMimeType(file) === 'image/gif' ? 'GIF' : '' }));
-    const gifItems = selectedGifUrls.map((url, i) => ({ kind: 'gif-url', index: i, url, label: 'GIF' }));
-    imagePreviews.innerHTML = [...localItems, ...gifItems].map(item => {
-      return `<div class="image-preview-item"><img src="${escapeHtml(item.url)}" alt=""><button class="preview-remove-btn" type="button" data-preview-kind="${item.kind}" data-preview-index="${item.index}">✕</button>${item.label ? `<span class="preview-media-badge">${item.label}</span>` : ''}</div>`;
-    }).join('');
-    imagePreviews.querySelectorAll<AppDomElement>('[data-preview-index]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        if (btn.dataset.previewKind === 'gif-url') selectedGifUrls.splice(Number(btn.dataset.previewIndex), 1);
-        else selectedImages.splice(Number(btn.dataset.previewIndex), 1);
-        renderQuoteImagePreviews();
-      });
+    renderPostImagePreviews(imagePreviews, postImagePreviewItems(selectedImages, selectedGifUrls, previewURLs), item => {
+      if (quoteSubmitting) return;
+      if (item.kind === 'gif-url') selectedGifUrls.splice(item.index, 1);
+      else selectedImages.splice(item.index, 1);
+      renderQuoteImagePreviews();
     });
+    const url = selectedVideoFile ? previewURLs.get(selectedVideoFile) : '';
+    updateAttachmentVideo(videoPreviewVideo, videoPreview, url);
+    previewURLs.retain(selectedVideoFile ? [...selectedImages, selectedVideoFile] : selectedImages);
   };
-  getEl('quote-repost-add-image')?.addEventListener('click', () => imageInput?.click());
-  getEl('quote-repost-add-video')?.addEventListener('click', () => videoInput?.click());
-  imageInput?.addEventListener('change', async () => {
-    const files = Array.from(imageInput.files || []);
-    for (const file of files) {
-      await sniffAttachmentMimeType(file);
-      if (selectedImages.length + selectedGifUrls.length >= MAX_POST_IMAGE_COUNT) {
-        showAppToast(`${t('画像は')}${MAX_POST_IMAGE_COUNT}${t('枚までです')}`, 'error');
-        break;
-      }
-      if (!resolveAttachmentMimeType(file).startsWith('image/')) {
-        showAppToast(t('画像ファイルを選択してください'), 'error');
-        continue;
-      }
-      if (!validateUploadFile(file, imageInput)) continue;
-      selectedImages.push(file);
-      void prepareAttachmentFile(file).catch(() => {});
-    }
-    imageInput.value = '';
+  const clearQuoteVideo = () => {
+    selectedVideoFile = null;
     renderQuoteImagePreviews();
-  });
-  videoInput?.addEventListener('change', async () => {
-    const file = videoInput.files?.[0];
-    if (!file) return;
-    await sniffAttachmentMimeType(file);
-    if (!resolveAttachmentMimeType(file).startsWith('video/')) {
-      showAppToast(t('動画ファイルを選択してください'), 'error');
-      videoInput.value = '';
-      return;
-    }
-    if (!validateUploadFile(file, videoInput)) return;
-    const duration = await getVideoDuration(file).catch(() => 0);
-    if (duration && duration > MAX_VIDEO_UPLOAD_SECONDS) {
-      showAppToast(`${t('動画は')} ${MAX_VIDEO_UPLOAD_SECONDS / 60}${t('分以内にしてください')}`, 'error');
-      videoInput.value = '';
-      return;
-    }
-    selectedVideoFile = file;
-    if (videoPreviewVideo) videoPreviewVideo.src = URL.createObjectURL(file);
-    videoPreview?.classList.remove('hidden');
+  };
+  bindPostAttachmentPicker({
+    input: imageInput,
+    buttons: [getEl('quote-repost-add-image')],
+    isActive: () => !quoteSubmitting,
+    getImageCount: () => selectedImages.length + selectedGifUrls.length,
+    addImage: file => {
+      selectedImages.push(file);
+      afterAttachmentPaint(() => {
+        if (imageInput?.isConnected && selectedImages.includes(file)) void prepareAttachmentFile(file).catch(() => {});
+      });
+    },
+    addVideo: file => {
+      if (selectedVideoFile) {
+        showAppToast(t('動画は1本までです'), 'error');
+        return false;
+      }
+      selectedVideoFile = file;
+      afterAttachmentPaint(() => {
+        if (selectedVideoFile !== file || !imageInput?.isConnected) return;
+        void assertComposerVideoDuration(file).catch(error => {
+          if (selectedVideoFile !== file || quoteSubmitting || !imageInput?.isConnected) return;
+          clearQuoteVideo();
+          showAppToast(error.message, 'error');
+        });
+      });
+      return true;
+    },
+    onChange: renderQuoteImagePreviews,
   });
   getEl('quote-repost-video-remove')?.addEventListener('click', () => {
-    selectedVideoFile = null;
-    if (videoInput) videoInput.value = '';
-    if (videoPreviewVideo) videoPreviewVideo.src = '';
-    videoPreview?.classList.add('hidden');
+    if (!quoteSubmitting) clearQuoteVideo();
   });
   const handleQuotePaste = (event: ClipboardEvent): void => {
+    if (quoteSubmitting) return;
     const items = Array.from(event.clipboardData?.items || []);
     const textPayload = event.clipboardData?.getData('text/plain') || '';
     const imageFiles = items
@@ -3229,6 +3322,7 @@ async function openQuoteRepostModal(postId: string, commentId = ''): Promise<voi
       quotedPostId: postId, quotedCommentId: commentId, quotedPost: original,
     });
     try {
+      await assertComposerVideoDuration(selectedVideoFile);
       const draft = saveQuoteDraft();
       quoteDraftId = draft?.id || quoteDraftId;
       if (quoteDraftId) await saveDraftMedia(currentUser.uid, quoteDraftId, { images: selectedImages, video: selectedVideoFile }).catch(() => {});
@@ -3313,6 +3407,7 @@ function setupPostCreation() {
     getEl('composer-fullscreen-backdrop'),
   ].filter(Boolean);
   let composerFullscreenOpen = false;
+  let closingComposer = false;
   let selectedImages: File[] = [];
   let selectedGifUrls: string[] = [];
   let selectedImageAlts: string[] = [];
@@ -3459,6 +3554,7 @@ function setupPostCreation() {
     fullscreenModal.classList.remove('hidden');
     document.body.classList.add('composer-fullscreen-open');
     composerFullscreenOpen = true;
+    renderImagePreviews();
     updatePostFormState();
     requestAnimationFrame(() => fullscreenTextarea.focus());
   }
@@ -3472,13 +3568,15 @@ function setupPostCreation() {
     fullscreenModal.classList.add('hidden');
     document.body.classList.remove('composer-fullscreen-open');
     composerFullscreenOpen = false;
+    renderImagePreviews();
     textarea.focus();
   }
 
   async function requestCloseComposer() {
-    if (posting) return;
+    if (posting || closingComposer) return;
     if (!hasDraftContent()) return closeComposerFullscreen(true);
-    const decision = await chooseDraftAction();
+    closingComposer = true;
+    const decision = await chooseDraftAction().finally(() => { closingComposer = false; });
     if (decision === 'continue') return;
     if (decision === 'save') {
       persistCurrentDraft();
@@ -3563,9 +3661,7 @@ function setupPostCreation() {
     for (const file of imageFiles) {
       if (selectedImages.length + selectedGifUrls.length >= MAX_POST_IMAGE_COUNT) break;
       if (!validateUploadFile(file, fileInput)) continue;
-      selectedImages.push(file);
-      void prepareAttachmentFile(file).catch(() => {});
-      selectedImageAlts.push('');
+      addImage(file);
       added = true;
     }
     for (const url of gifUrls) {
@@ -3655,9 +3751,7 @@ function setupPostCreation() {
         break;
       }
       if (!validateUploadFile(file, fileInput)) continue;
-      selectedImages.push(file);
-      void prepareAttachmentFile(file).catch(() => {});
-      selectedImageAlts.push(resolveAttachmentMimeType(file) === 'image/gif' ? 'GIF' : '');
+      addImage(file);
       added = true;
     }
     if (!added) return;
@@ -3694,160 +3788,88 @@ function setupPostCreation() {
   bindImageDropTarget(textarea);
   bindImageDropTarget(fullscreenTextarea);
 
-  if (fileInput) {
-    fileInput.addEventListener('change', async () => {
-      const revision = draftRevision;
-      const files = Array.from(fileInput.files || []);
-      let mediaChanged = false;
-      for (const file of files) {
-        const mimeType = await sniffAttachmentMimeType(file);
-        if (revision !== draftRevision) return;
-        if (isVideoFile(file)) {
-          if (selectedVideoFile) {
-            showAppToast(t('動画は1本までです'), 'error');
-            continue;
-          }
-          if (!validateUploadFile(file, fileInput)) continue;
-          const duration = await getVideoDuration(file).catch(() => 0);
-          if (revision !== draftRevision) return;
-          if (duration && duration > MAX_VIDEO_UPLOAD_SECONDS) {
-            showAppToast(`${t('動画は')} ${MAX_VIDEO_UPLOAD_SECONDS / 60}${t('分以内にしてください')}`, 'error');
-            continue;
-          }
-          selectedVideoFile = file;
-          if (videoPreviewVideo) videoPreviewVideo.src = URL.createObjectURL(file);
-          if (videoPreviewDiv) videoPreviewDiv.classList.remove('hidden');
-          if (fullscreenVideoPreviewVideo) fullscreenVideoPreviewVideo.src = URL.createObjectURL(file);
-          if (fullscreenVideoPreviewDiv) fullscreenVideoPreviewDiv.classList.remove('hidden');
-          mediaChanged = true;
-          continue;
-        }
-
-        if (!mimeType.startsWith('image/')) {
-          showAppToast(t('画像・GIF・動画ファイルを選択してください'), 'error');
-          continue;
-        }
-        if (selectedImages.length + selectedGifUrls.length >= MAX_POST_IMAGE_COUNT) {
-          showAppToast(`${t('画像は')}${MAX_POST_IMAGE_COUNT}${t('枚までです')}`, 'error');
-          break;
-        }
-        if (!validateUploadFile(file, fileInput)) continue;
-        selectedImages.push(file);
-      void prepareAttachmentFile(file).catch(() => {});
-        selectedImageAlts.push(mimeType === 'image/gif' ? 'GIF' : '');
-        mediaChanged = true;
-      }
-      fileInput.value = '';
-      if (mediaChanged) {
-        renderImagePreviews();
-        updatePostFormState();
-        persistCurrentDraft();
-      }
-    });
-  }
+  const previewURLs = createAttachmentPreviewURLs(textarea);
+  const videoPreviewDiv = getEl('post-video-preview');
+  const videoPreviewVideo = getEl('post-video-preview-video');
 
   function renderImagePreviews() {
-    const localItems = selectedImages.map((file, i) => ({ kind: 'file', index: i, url: URL.createObjectURL(file), altIndex: i, label: resolveAttachmentMimeType(file) === 'image/gif' ? 'GIF' : '' }));
-    const gifItems = selectedGifUrls.map((url, i) => ({ kind: 'gif-url', index: i, url, altIndex: selectedImages.length + i, label: 'GIF' }));
-    const items = [...localItems, ...gifItems];
-    const html = items.map((item) => {
-      const alt = selectedImageAlts[item.altIndex] || item.label || '';
-      return `<div class="image-preview-item image-preview-item-with-alt"><img src="${escapeHtml(item.url)}" alt=""><button class="preview-remove-btn" data-preview-kind="${item.kind}" data-preview-index="${item.index}">✕</button>${item.label ? `<span class="preview-media-badge">${item.label}</span>` : ''}<button class="preview-alt-btn" type="button" data-alt-index="${item.altIndex}">ALT</button><input class="preview-alt-input" data-alt-input="${item.altIndex}" value="${escapeHtml(alt)}" placeholder="${t('画像説明を入力')}"></div>`;
-    }).join('');
-    if (previewsDiv) previewsDiv.innerHTML = html;
-    if (fullscreenPreviewsDiv) fullscreenPreviewsDiv.innerHTML = html;
+    const items = postImagePreviewItems(selectedImages, selectedGifUrls, previewURLs);
+    const onRemove = (item: PostImagePreview) => {
+      if (posting) return;
+      const altIndex = item.kind === 'gif-url' ? selectedImages.length + item.index : item.index;
+      if (item.kind === 'gif-url') selectedGifUrls.splice(item.index, 1);
+      else selectedImages.splice(item.index, 1);
+      selectedImageAlts.splice(altIndex, 1);
+      renderImagePreviews();
+      updatePostFormState();
+      persistCurrentDraft();
+    };
+    const onAltChanged = (index: number, value: string) => {
+      selectedImageAlts[index] = value;
+      persistCurrentDraft();
+    };
+    renderPostImagePreviews(previewsDiv, composerFullscreenOpen ? [] : items, onRemove, selectedImageAlts, onAltChanged);
+    renderPostImagePreviews(fullscreenPreviewsDiv, composerFullscreenOpen ? items : [], onRemove, selectedImageAlts, onAltChanged);
     if (countBadge) {
       countBadge.textContent = String(items.length);
       countBadge.classList.toggle('hidden', items.length === 0);
     }
-    [previewsDiv, fullscreenPreviewsDiv].filter(Boolean).forEach(root => {
-      root.querySelectorAll<AppDomElement>('.preview-remove-btn').forEach(btn => {
-        btn.addEventListener('click', () => {
-          const idx = parseInt(btn.dataset.previewIndex);
-          if (btn.dataset.previewKind === 'gif-url') {
-            selectedGifUrls.splice(idx, 1);
-            selectedImageAlts.splice(selectedImages.length + idx, 1);
-          } else {
-            selectedImages.splice(idx, 1);
-            selectedImageAlts.splice(idx, 1);
-          }
-          renderImagePreviews();
-          updatePostFormState();
-          persistCurrentDraft();
-        });
-      });
-      root.querySelectorAll<AppDomElement>('.preview-alt-input').forEach(input => {
-        input.addEventListener('input', () => {
-          selectedImageAlts[parseInt(input.dataset.altInput)] = input.value.slice(0, 280);
-          persistCurrentDraft();
-        });
-      });
-      root.querySelectorAll<AppDomElement>('.preview-alt-btn').forEach(btn => {
-        btn.addEventListener('click', () => {
-          const input = root.querySelector<AppDomElement>(`[data-alt-input="${btn.dataset.altIndex}"]`);
-          input?.focus();
-        });
-      });
-    });
-  }
-
-  getEl('btn-add-media')?.addEventListener('click', () => {
-    fileInput?.click();
-  });
-  fullscreenMediaBtn?.addEventListener('click', () => {
-    fileInput?.click();
-  });
-
-  const videoFileInput = getEl('post-video-file');
-  const videoPreviewDiv = getEl('post-video-preview');
-  const videoPreviewVideo = getEl('post-video-preview-video');
-  const videoRemoveBtn = getEl('post-video-preview-remove');
-
-
-
-  if (videoFileInput) {
-    videoFileInput.addEventListener('change', async () => {
-      const file = videoFileInput.files[0];
-      if (!file) return;
-      await sniffAttachmentMimeType(file);
-      if (!resolveAttachmentMimeType(file).startsWith('video/')) {
-        showAppToast(t('動画ファイルを選択してください'), 'error');
-        videoFileInput.value = '';
-        return;
-      }
-      if (!validateUploadFile(file, videoFileInput)) return;
-      const duration = await getVideoDuration(file).catch(() => 0);
-      if (duration && duration > MAX_VIDEO_UPLOAD_SECONDS) {
-        showAppToast(`${t('動画は')} ${MAX_VIDEO_UPLOAD_SECONDS / 60}${t('分以内にしてください')}`, 'error');
-        videoFileInput.value = '';
-        return;
-      }
-      selectedVideoFile = file;
-      updatePostFormState();
-      if (videoPreviewVideo) videoPreviewVideo.src = URL.createObjectURL(file);
-      if (videoPreviewDiv) videoPreviewDiv.classList.remove('hidden');
-      if (fullscreenVideoPreviewVideo) fullscreenVideoPreviewVideo.src = URL.createObjectURL(file);
-      if (fullscreenVideoPreviewDiv) fullscreenVideoPreviewDiv.classList.remove('hidden');
-      persistCurrentDraft();
-    });
+    const url = selectedVideoFile ? previewURLs.get(selectedVideoFile) : '';
+    updateAttachmentVideo(videoPreviewVideo, videoPreviewDiv, composerFullscreenOpen ? '' : url);
+    updateAttachmentVideo(fullscreenVideoPreviewVideo, fullscreenVideoPreviewDiv, composerFullscreenOpen ? url : '');
+    previewURLs.retain(selectedVideoFile ? [...selectedImages, selectedVideoFile] : selectedImages);
   }
 
   const clearSelectedVideo = () => {
-      selectedVideoFile = null;
-      if (videoFileInput) videoFileInput.value = '';
-      if (videoPreviewDiv) videoPreviewDiv.classList.add('hidden');
-      if (videoPreviewVideo) videoPreviewVideo.src = '';
-      if (fullscreenVideoPreviewDiv) fullscreenVideoPreviewDiv.classList.add('hidden');
-      if (fullscreenVideoPreviewVideo) fullscreenVideoPreviewVideo.src = '';
-      updatePostFormState();
-      persistCurrentDraft();
+    selectedVideoFile = null;
+    renderImagePreviews();
+    updatePostFormState();
+    persistCurrentDraft();
   };
-  videoRemoveBtn?.addEventListener('click', clearSelectedVideo);
-  fullscreenVideoRemoveBtn?.addEventListener('click', clearSelectedVideo);
+  const addImage = (file: File) => {
+    // Local images precede remote GIFs in the outgoing attachment order.
+    selectedImageAlts.splice(selectedImages.length, 0, resolveAttachmentMimeType(file) === 'image/gif' ? 'GIF' : '');
+    selectedImages.push(file);
+    afterAttachmentPaint(() => {
+      if (textarea.isConnected && selectedImages.includes(file)) void prepareAttachmentFile(file).catch(() => {});
+    });
+  };
+  bindPostAttachmentPicker({
+    input: fileInput,
+    buttons: [getEl('btn-add-media'), fullscreenMediaBtn],
+    isActive: () => !posting && !closingComposer,
+    getRevision: () => draftRevision,
+    getImageCount: () => selectedImages.length + selectedGifUrls.length,
+    addImage,
+    addVideo: file => {
+      if (selectedVideoFile) {
+        showAppToast(t('動画は1本までです'), 'error');
+        return false;
+      }
+      selectedVideoFile = file;
+      afterAttachmentPaint(() => {
+        if (selectedVideoFile !== file || !textarea.isConnected) return;
+        void assertComposerVideoDuration(file).catch(error => {
+          if (selectedVideoFile !== file || posting || !textarea.isConnected) return;
+          clearSelectedVideo();
+          showAppToast(error.message, 'error');
+        });
+      });
+      return true;
+    },
+    onChange: () => {
+      renderImagePreviews();
+      updatePostFormState();
+      afterAttachmentPaint(() => { if (textarea.isConnected && !posting) persistCurrentDraft(); });
+    },
+  });
+  const removeVideo = () => { if (!posting) clearSelectedVideo(); };
+  getEl('post-video-preview-remove')?.addEventListener('click', removeVideo);
+  fullscreenVideoRemoveBtn?.addEventListener('click', removeVideo);
 
   let posting = false;
   async function doPost(isThread = false) {
-    if (posting) return;
+    if (posting || closingComposer) return;
     const currentUser = getState('user');
     if (!currentUser) return;
 
@@ -3872,6 +3894,7 @@ function setupPostCreation() {
 
     try {
       if (scheduledAt && scheduledAt.getTime() <= Date.now()) throw new Error('未来の日時を指定してください');
+      await assertComposerVideoDuration(selectedVideoFile);
       const savedDraft = persistCurrentDraft();
       await draftMediaWrite?.catch(() => {});
       const submissionId = await postSubmissionId(savedDraft || { ...currentDraftPayload(), id: crypto.randomUUID() }, selectedImages, selectedVideoFile);
@@ -3958,14 +3981,7 @@ function setupPostCreation() {
       pollOptionInputs.forEach(input => { input.value = ''; });
       if (pollExpiryInput) pollExpiryInput.value = '24';
       if (fileInput) fileInput.value = '';
-      if (videoFileInput) videoFileInput.value = '';
-      if (videoPreviewDiv) videoPreviewDiv.classList.add('hidden');
-      if (videoPreviewVideo) videoPreviewVideo.src = '';
-      if (fullscreenVideoPreviewDiv) fullscreenVideoPreviewDiv.classList.add('hidden');
-      if (fullscreenVideoPreviewVideo) fullscreenVideoPreviewVideo.src = '';
-      if (previewsDiv) previewsDiv.innerHTML = '';
-      if (fullscreenPreviewsDiv) fullscreenPreviewsDiv.innerHTML = '';
-      if (countBadge) countBadge.classList.add('hidden');
+      renderImagePreviews();
       if (fullscreenTextarea) fullscreenTextarea.value = '';
       closeComposerFullscreen(false);
       updatePostFormState();
@@ -4017,10 +4033,6 @@ function setupPostCreation() {
     selectedImageAlts = [...(lastFailedPost.imageAlts || selectedImageAlts)];
     selectedVideoFile = lastFailedPost.video || selectedVideoFile;
     renderImagePreviews();
-    if (selectedVideoFile && videoPreviewVideo && videoPreviewDiv) {
-      videoPreviewVideo.src = URL.createObjectURL(selectedVideoFile);
-      videoPreviewDiv.classList.remove('hidden');
-    }
     updatePostFormState();
     await doPost(lastFailedPost.isThread);
   });
@@ -4059,13 +4071,6 @@ function setupPostCreation() {
           selectedImageAlts = media.imageAlts || [];
           selectedVideoFile = media.video;
           selectedImages.forEach(file => { void prepareAttachmentFile(file).catch(() => {}); });
-          if (selectedVideoFile) {
-            const url = URL.createObjectURL(selectedVideoFile);
-            if (videoPreviewVideo) videoPreviewVideo.src = url;
-            if (fullscreenVideoPreviewVideo) fullscreenVideoPreviewVideo.src = url;
-            videoPreviewDiv?.classList.remove('hidden');
-            fullscreenVideoPreviewDiv?.classList.remove('hidden');
-          }
           renderImagePreviews();
           updatePostFormState();
           return;
@@ -4609,8 +4614,10 @@ async function openCommentModal(postId: string, postData: FeedPostViewModel | nu
       </div>
       <textarea class="comment-input" id="comment-input" placeholder="${t('コメントを書く...')}" rows="2" maxlength="500"></textarea>
       <div class="comment-input-tools">
-        <input type="file" id="comment-file-input" accept="*/*" multiple style="display:none">
-        <button class="btn-icon comment-attach-btn" id="comment-btn-file" type="button" title="${t('ファイルを添付')}" aria-label="${t('ファイルを添付')}"><span>＋</span><span>${t('添付')}</span></button>
+        <input type="file" id="comment-file-input" accept="image/*,video/*" multiple hidden>
+        <button class="btn-icon comment-attach-btn" id="comment-btn-file" type="button" title="${t('メディアを添付')}" aria-label="${t('メディアを添付')}"><span>＋</span><span>${t('メディア')}</span></button>
+        <input type="file" id="comment-file-input-other" multiple hidden>
+        <button class="btn-icon" id="comment-btn-file-other" type="button" title="${t('ファイルを添付')}" aria-label="${t('ファイルを添付')}">${t('ファイル')}</button>
         <div id="comment-media-preview" class="comment-media-preview hidden"></div>
         <button class="btn btn-primary comment-submit-btn" id="comment-submit" data-post-id="${postId}">${t('送信')}</button>
       </div>
@@ -4655,6 +4662,8 @@ async function openCommentModal(postId: string, postData: FeedPostViewModel | nu
     input: overlay.querySelector<HTMLTextAreaElement>('#comment-input')!,
     picker: overlay.querySelector<HTMLInputElement>('#comment-file-input')!,
     attach: overlay.querySelector<HTMLButtonElement>('#comment-btn-file')!,
+    attachFile: overlay.querySelector<HTMLButtonElement>('#comment-btn-file-other')!,
+    filePicker: overlay.querySelector<HTMLInputElement>('#comment-file-input-other')!,
     preview: overlay.querySelector<HTMLElement>('#comment-media-preview')!,
     submit: overlay.querySelector<HTMLButtonElement>('#comment-submit')!,
     postId, authorId: currentUser.uid, postAuthorId: post.userId || '',

@@ -617,9 +617,8 @@ export function renderCreatePostForm(user: Partial<UserProfile> | null | undefin
       <div class="create-post-body">
         <div class="create-post-toolbar">
           <div class="create-post-options">
-            <input type="file" id="post-image-file" multiple style="display:none">
+            <input type="file" id="post-image-file" accept="image/*,video/*" multiple hidden>
             <button class="create-post-option" id="btn-add-media" title="${t('メディア')}" aria-label="${t('メディアを添付')}">${materialSymbol('image')}<span>${t('メディア')}</span><span id="image-count-badge" class="image-count-badge hidden">0</span></button>
-            <input type="file" id="post-video-file" style="display:none">
             <a href="#/drafts" class="create-post-option" data-navigate>${materialSymbol('description')} <span>${t('下書き')}</span></a>
           </div>
           <span class="post-char-count">0/1000</span>
@@ -631,7 +630,7 @@ export function renderCreatePostForm(user: Partial<UserProfile> | null | undefin
 
         <div id="post-image-previews" class="post-image-previews"></div>
         <div id="post-video-preview" class="post-video-preview hidden">
-          <video id="post-video-preview-video" controls preload="none" playsinline></video>
+          <video id="post-video-preview-video" controls preload="metadata" playsinline></video>
           <button class="preview-remove-btn" id="post-video-preview-remove">×</button>
         </div>
         <div class="post-advanced-options">
@@ -714,7 +713,7 @@ export function renderCreatePostForm(user: Partial<UserProfile> | null | undefin
           </div>
           <div id="composer-fullscreen-image-previews" class="post-image-previews composer-fullscreen-previews"></div>
           <div id="composer-fullscreen-video-preview" class="post-video-preview composer-fullscreen-video-preview hidden">
-            <video id="composer-fullscreen-video-preview-video" controls preload="none" playsinline></video>
+            <video id="composer-fullscreen-video-preview-video" controls preload="metadata" playsinline></video>
             <button class="preview-remove-btn" id="composer-fullscreen-video-preview-remove">×</button>
           </div>
         </div>
