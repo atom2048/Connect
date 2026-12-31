@@ -658,7 +658,7 @@ export function renderCreatePostForm(user: Partial<UserProfile> | null | undefin
       </div>
       <div class="composer-drop-hint" aria-hidden="true"><span>${materialSymbol('image')}</span>${t('画像をドロップして添付')}</div>
     </div>
-    <button class="composer-fab" id="composer-fab" type="button" aria-label="${t('新規ポスト')}"><svg class="composer-fab-icon" viewBox="0 0 64 64" aria-hidden="true" focusable="false"><path d="M18 30.5V45c0 1.7 1.3 3 3 3h22c1.7 0 3-1.3 3-3V31"/><path d="M25.5 36.5l4.7-1.1c.6-.1 1.1-.4 1.5-.9l18-18c2-2 2-5.2 0-7.2s-5.2-2-7.2 0l-18 18c-.4.4-.7.9-.9 1.5l-1.1 4.7c-.4 1.8 1.2 3.4 3 3Z"/><path d="M38.8 13.1l12.1 12.1"/></svg></button>
+    <button class="composer-fab" id="composer-fab" type="button" aria-label="${t('新規ポスト')}"><span class="composer-fab-icon" aria-hidden="true">${materialSymbol('edit')}</span></button>
     <div class="composer-fullscreen hidden" id="composer-fullscreen" role="dialog" aria-modal="true" aria-labelledby="composer-fullscreen-title">
       <div class="composer-fullscreen-backdrop" id="composer-fullscreen-backdrop"></div>
       <div class="composer-fullscreen-panel">

@@ -52,6 +52,34 @@ const playhead = (page: Page) => control(page).evaluate(button => (button as HTM
 
 test.use({ colorScheme: 'light', locale: 'ja-JP', deviceScaleFactor: 2 });
 
+test('keeps the feed inset aligned with the bottom navigation across route and size changes', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openFeed(page);
+
+  const nav = page.locator('#bottom-nav');
+  const inset = () => page.evaluate(() => Number.parseFloat(
+    document.documentElement.style.getPropertyValue('--bottom-nav-content-inset'),
+  ));
+  const expected = () => nav.evaluate(element => {
+    const rect = element.getBoundingClientRect();
+    return Math.ceil(rect.height + Math.max(0, window.innerHeight - rect.bottom) + 24);
+  });
+  await expect(nav).toBeVisible();
+  await expect.poll(inset).toBe(await expected());
+
+  await page.evaluate(() => { window.location.hash = '#/login'; });
+  await expect(nav).toBeHidden();
+  await expect.poll(inset).toBe(0);
+
+  await page.evaluate(() => { window.location.hash = '#/feed'; });
+  await expect(nav).toBeVisible();
+  await expect.poll(inset).toBe(await expected());
+
+  await nav.evaluate(element => { (element as HTMLElement).style.height = '90px'; });
+  await page.setViewportSize({ width: 412, height: 760 });
+  await expect.poll(inset).toBe(await expected());
+});
+
 test('the real header renders the same SVG geometry at each checkpoint in both directions', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await openFeed(page, true);

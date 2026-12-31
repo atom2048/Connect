@@ -44,7 +44,8 @@
   --radius-pill: 999px;
   --max-width: 640px;
   --page-max-width: 1100px;
-  --bottom-nav-height: 68px;
+  --bottom-nav-min-height: 68px;
+  --bottom-nav-height: var(--bottom-nav-min-height);
   --bottom-nav-safe-area: env(safe-area-inset-bottom, 0px);
   --bottom-nav-bottom-offset: var(--bottom-nav-safe-area);
   --bottom-nav-content-inset: calc(var(--bottom-nav-height) + var(--bottom-nav-safe-area) + 24px);
@@ -274,7 +275,7 @@ img {
   right: 0;
   bottom: 0;
   left: 0;
-  min-height: var(--bottom-nav-height);
+  min-height: var(--bottom-nav-min-height);
   background: var(--nav-bg);
   -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
@@ -3942,6 +3943,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   color: var(--muted);
   pointer-events: none;
 }
+.explore-search-icon svg {
+  display: block;
+  width: 20px;
+  height: 20px;
+}
 .explore-search-field .form-input {
   width: 100%;
   min-width: 0;
@@ -5629,22 +5635,11 @@ select:focus {
 .composer-fab-pencil {
   display: none !important;
 }
-.composer-fab-icon {
+.composer-fab-icon svg {
+  display: block;
   width: 34px;
   height: 34px;
-  display: block;
-  fill: none;
-  stroke: #fff;
-  stroke-width: 5.5;
-  stroke-linecap: round;
-  stroke-linejoin: round;
   filter: drop-shadow(0 1px 4px rgba(15, 23, 42, .16));
-}
-
-/* 2026-06-26 media composer label and FAB direction */
-.composer-fab-icon {
-  transform: rotate(180deg);
-  transform-origin: center;
 }
 
 

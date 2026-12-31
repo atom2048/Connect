@@ -1,3 +1,4 @@
+import { materialSymbol } from '../materialSymbols.ts';
 import { showAppToast } from '../appToast.ts';
 import { confirmAppAction } from '../modalInteractions.ts';
 import { bindCommentComposer } from '../commentComposer.ts';
@@ -365,7 +366,7 @@ export async function renderExplorePage() {
   const searchControls = canSearch ? `
        <form class="explore-search-form" id="explore-search-form" role="search">
          <label class="sr-only" for="explore-search-input">${t('ニュース・ユーザー・投稿を検索…')}</label>
-         <div class="explore-search-field"><svg class="explore-search-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+         <div class="explore-search-field"><span class="explore-search-icon" aria-hidden="true">${materialSymbol('search')}</span>
          <input class="form-input" id="explore-search-input" value="${escapeHtml(state.query)}" maxlength="128" placeholder="${t('ニュース・ユーザー・投稿を検索…')}" autocomplete="off"></div>
          <button class="btn btn-primary" type="submit">${t('検索')}</button>
          <button class="btn btn-secondary ${hasQuery ? '' : 'hidden'}" id="explore-search-clear" type="button">${t('クリア')}</button>
