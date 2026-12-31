@@ -66,3 +66,16 @@ Lighthouse 13.9.1 measured three cold anonymous navigations on the legacy produc
 | CLS | 0 | 0 | 0 / 0 | 0 / 0 |
 
 Median LCP fell 15.8% and median TBT fell 22.0% in this sample. The results are lab measurements. Field INP and the remaining latency, memory and video performance targets are still unverified.
+
+## Batch author profile projections
+
+Anonymous Chromium ran three cold and three warm feed navigations per device profile on the legacy production origin before and after deployment. Every sample rendered 13 posts. The author projection went from three requests to one in every sample. Same-origin API calls fell from four to two. A separate live check used the same three authors and measured six individual-query invocations versus one batch query from `X-Connect-Db-Reads`. The header counts invocations in the Worker query helper. Firestore author reads were outside that comparison.
+
+| Profile | Median LCP before → after | LCP min / p95 before → after | Median observed blocking before → after |
+| --- | ---: | ---: | ---: |
+| Desktop cold | 576 → 412 ms | 548 / 620 → 384 / 488 ms | 232 → 175 ms |
+| Desktop warm | 244 → 964 ms | 220 / 308 → 212 / 968 ms | 0 → 0 ms |
+| Mobile throttled cold | 3,760 → 3,360 ms | 3,664 / 3,968 → 3,224 / 3,576 ms | 2,015 → 1,510 ms |
+| Mobile throttled warm | 664 → 548 ms | 640 / 692 → 520 / 572 ms | 188 → 173 ms |
+
+At three samples, the nearest-rank p95 equals the maximum. Cold median JavaScript transfer was 192,773 B before and 192,750 B after. The desktop warm LCP sample regressed despite the lower request count. The cause is unverified. These lab runs do not establish field LCP, INP or an overall database savings percentage.
