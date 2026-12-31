@@ -160,3 +160,13 @@ Four cold mobile Chromium runs per variant compared the current feed against an 
 | Min / p95 | 4,352 / 7,860 ms | 3,868 / 4,984 ms |
 
 At four runs the nearest-rank p95 is the maximum. The largest baseline sample received the content response more than three seconds later in navigation than the other baseline samples. The small median difference and request variance did not establish a repeatable rendering improvement. The experiment was not shipped.
+
+## Post metrics traffic and consistency
+
+Commit `d3c3918` skips metrics work for guests. Authenticated views and profile clicks write the event and counter in one Firestore batch. A successful batch still has two document writes. The view path removes the prior denied event read, and repeating the same view on the same UTC date cannot apply the counter twice with the current create-only event rule.
+
+The Auth and Firestore emulators ran the repository rules against synthetic posts and users. A public post recorded one view and one profile click. A duplicate view, unauthenticated activity, and an ordinary account's attempts on a private post did not increment its counters.
+
+On the legacy production release before the change, three guest desktop navigations attempted five Firestore requests each during the 1.6-second observation window, with all Firestore requests intercepted. The current production frontend rendered the feed and trends on both domains with the same interception. The remaining observed Firestore activity was a profile read, with no view or profile-click event traffic observed. The public feed changed from 12 to 11 posts between releases, so this check is about request types and is outside the matched latency comparisons.
+
+The authenticated home also starts author profile resolution while the existing viewer-state request is still pending. The existing timeouts and fallbacks remain in place. Authenticated home and trends passed on both domains. This change did not establish a new latency baseline or a billing total.

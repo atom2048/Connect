@@ -62,3 +62,7 @@ Both production domains were promoted to Vercel deployment `dpl_Hnh1pmbNCaJ6CytX
 ## Bottom navigation layout release
 
 Both production domains serve Vercel deployment `dpl_H2a4AC6K2TcR8cJro44nJCjrUkfk` built from `541f9c6d84219d5dd8c8446d149b579e212ed39d`. All 299 staged source files matched the clean Git archive. The staged root, health and service worker returned HTTP 200 before promotion. Both production origins displayed ten trending posts before and after ordinary Firebase sign-in. The signed-in feed confirmed its navigation inset and the shared Material Symbols for search and compose. The rollback predecessor is `dpl_Hnh1pmbNCaJ6CytXLuUCiBtnatBH`. [GitHub release gate](https://github.com/atom2048/Connect/actions/runs/52949272201)
+
+## Post metrics and current frontend release
+
+Vercel deployment `dpl_A6Wg8H1VbSCaj2CNLszrz4MoBYa5` was already live on both domains when the metrics release was checked. Its core frontend source files matched local `dcfa6aecb9a85c7e151838e8b14898d1d567aacb`, which contains metrics commit `d3c3918274f50bb7328707d77d75d9c832c14d8a` and the newer comment count and Explore tab work. The separate metrics-only stage was not promoted. Both domains displayed ten trending posts in guest and ordinary Firebase sessions and switched between the two authenticated home tabs. [Metrics commit release gate](https://github.com/atom2048/Connect/actions/runs/52952920138)
