@@ -143,13 +143,13 @@ describe('post author avatar regressions', () => {
     expect(database).toContain('fetchLatestProfileProjectionData(uid)');
     expect(database).toContain('buildLatestProfileProjection(uid, latestData, firestoreProfile)');
     expect(database).toContain('getDisplayUserProfilesByIds(authorIds)');
-    expect(home).toContain('getDisplayUserProfile(uid)');
+    expect(home).toContain('getDisplayUserProfilesByIds(authorIds, { timeoutMs: 2500, signal })');
     const quoteComposer = home.slice(home.indexOf('async function openQuoteRepostModal('), home.indexOf('function setupCreatePost('));
     expect(quoteComposer).toMatch(/getQuoteSource\(postId, commentId\)\.then\(async (\w+) => \{[\s\S]*?getDisplayUserProfile\(\1\.userId/);
     expect(home).toMatch(/getDisplayUserProfile\(record\.userId/);
     expect(home).toContain('getDisplayUserProfilesByIds(likes.map');
-    expect(explore).toContain('getDisplayUserProfile(uid)');
-    expect(profile).toContain('getDisplayUserProfile(uid)');
+    expect(explore).toContain('getDisplayUserProfilesByIds(authorIds)');
+    expect(profile).toContain('getDisplayUserProfilesByIds(authorIds)');
     expect(database).toContain('getDisplayUserProfilesByIds(fromUserIds)');
     expect(home).toContain('getDisplayUserProfile(uid).catch');
     expect(profile).toContain('createAvatarHTML(profile as unknown as Partial<UserProfile>, 104');

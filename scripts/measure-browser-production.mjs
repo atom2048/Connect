@@ -37,6 +37,11 @@ async function recordNavigation(page, label) {
         const url = new URL(entry.name);
         return url.origin === location.origin && url.pathname.startsWith('/api/');
       }).length,
+      profileProjectionApiCalls: resources.filter(entry => {
+        const url = new URL(entry.name);
+        return url.origin === location.origin && /^\/api\/profiles(?:\/[^/]+)?$/.test(url.pathname);
+      }).length,
+      renderedFeedPosts: document.querySelectorAll('#feed-posts > .post-card').length,
       authPopupBootstrapRequests: resources.filter(entry => {
         const url = new URL(entry.name);
         return url.hostname === 'apis.google.com' || url.pathname === '/__/auth/iframe';

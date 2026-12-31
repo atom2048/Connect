@@ -425,12 +425,16 @@ function normalizeProfile(snap: DocumentSnapshot): UserProfileRecord {
   return { ...toUserProfile(data, stringValue(data.uid, snap.id)), ...dataWithId(snap.id, data), uid: stringValue(data.uid, snap.id) } as UserProfileRecord;
 }
 type GetUserProfileOptions = { fresh?: boolean };
+type ProfileBatchDeadline = { timeoutMs?: number; signal?: AbortSignal };
 
-export async function getUserProfilesByIds(userIds: string[], options: GetUserProfileOptions = {}): Promise<Record<string, UserProfileRecord | null>> {
+export async function getUserProfilesByIds(userIds: string[], options: GetUserProfileOptions & ProfileBatchDeadline = {}): Promise<Record<string, UserProfileRecord | null>> {
   const result: Record<string, UserProfileRecord | null> = {};
   const uniqueIds = [...new Set(userIds.filter(Boolean))];
   await Promise.all(uniqueIds.map(async (uid) => {
-    result[uid] = await getUserProfile(uid, options).catch((): null => null);
+    const request = getUserProfile(uid, options);
+    result[uid] = await (options.timeoutMs === undefined
+      ? request
+      : withTimeout(request, options.timeoutMs, options.signal)).catch((): null => null);
   }));
   return result;
 }
@@ -468,7 +472,9 @@ async function fetchLatestProfileProjectionDataByIds(userIds: string[]): Promise
     chunk.forEach((uid) => params.append('id', uid));
     const response = await fetch(`/api/profiles?${params.toString()}`, { cache: 'no-store' });
     if (!response.ok) throw new Error(`profile_batch_read_failed_${response.status}`);
-    return response.json().catch((): null => null) as Promise<{ profiles?: unknown } | null>;
+    const payload: unknown = await response.json();
+    if (!isRecord(payload) || !Array.isArray(payload.profiles)) throw new Error('invalid_profile_batch_response');
+    return payload;
   }));
   payloads.forEach((payload) => {
     if (!Array.isArray(payload?.profiles)) return;
@@ -504,11 +510,15 @@ async function mergeProfilesWithLatestProjection(storedProfiles: Record<string, 
   return result;
 }
 
-export async function getDisplayUserProfilesByIds(userIds: string[]): Promise<Record<string, UserProfileRecord | null>> {
+export async function getDisplayUserProfilesByIds(userIds: string[], deadline: ProfileBatchDeadline = {}): Promise<Record<string, UserProfileRecord | null>> {
   const uniqueIds = [...new Set(userIds.filter(Boolean))];
+  const projections = readLatestProfileProjections(uniqueIds);
   const [storedProfiles, latestById] = await Promise.all([
-    getUserProfilesByIds(uniqueIds, { fresh: true }),
-    readLatestProfileProjections(uniqueIds),
+    getUserProfilesByIds(uniqueIds, { ...deadline, fresh: true }),
+    deadline.timeoutMs === undefined
+      ? projections
+      : withTimeout(projections, deadline.timeoutMs, deadline.signal)
+        .catch((): Record<string, Record<string, unknown>> => ({})),
   ]);
   return mergeProfilesWithLatestProjection(storedProfiles, latestById);
 }

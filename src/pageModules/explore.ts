@@ -12,7 +12,7 @@ import {
   logout,
 } from '../auth.ts';
 import {
-  getUserProfile, getDisplayUserProfile, getPostViewerStates, enrichCommentRecords, updateUserProfile, createUserProfile,
+  getUserProfile, getDisplayUserProfilesByIds, getPostViewerStates, enrichCommentRecords, updateUserProfile, createUserProfile,
   getFeedPosts, getUserPosts, getPostById, createPost, createQuotePost, updatePost, deletePost,
   toggleLike, hasLiked, getComments, getCommentsPage, addComment,
   searchUsers, getAllUsers,
@@ -202,18 +202,15 @@ async function enrichPosts(posts: DbPost[], currentUserId: string): Promise<Enri
     resolvePostQuoteSources(posts),
   ]);
   const authorIds = [...new Set([...posts.map(post => post.userId), ...sources.map(source => source?.userId)].filter((id): id is string => Boolean(id)))];
-  const profileMap = new Map<string, RenderProfile | null>();
-  await Promise.all(authorIds.map(async (uid) => {
-    profileMap.set(uid, toRenderProfile(await getDisplayUserProfile(uid).catch((): null => null)));
-  }));
+  const profiles = await getDisplayUserProfilesByIds(authorIds);
   return posts.map((post, index): EnrichedPost => {
     const userId = post.userId || '';
     // Post snapshots are not authoritative and must not be used when the
     // current profile read is unavailable.
-    const author = profileMap.get(userId) ?? null;
+    const author = toRenderProfile(profiles[userId]);
     const quote = sources[index];
     const quoteUserId = typeof quote?.userId === 'string' ? quote.userId : '';
-    const quoteAuthor = quoteUserId ? profileMap.get(quoteUserId) : null;
+    const quoteAuthor = quoteUserId ? toRenderProfile(profiles[quoteUserId]) : null;
     const quotedPost = quote ? {
       ...quote,
       authorDisplayName: quoteAuthor?.displayName || '',

@@ -387,27 +387,21 @@ async function enrichPosts(posts: FeedPostViewModel[], currentUserId = '', initi
   // Resolve every author ID freshly, including the author embedded in quotes.
   const sources = await quoteSources;
   const authorIds = [...new Set([...posts.map(post => post.userId), ...sources.map(source => source?.userId)].filter((id): id is string => Boolean(id)))];
-  const profileMap = new Map<string, RenderProfile | null>();
-  let processedAuthors = 0;
-  await Promise.all(authorIds.map(async (uid) => {
-    throwIfFeedAborted(signal);
-    await waitForInitialLoadDebugStep();
-    profileMap.set(uid, toRenderProfile(await withTimeout(getDisplayUserProfile(uid), 2500, signal).catch((): null => null)));
-    throwIfFeedAborted(signal);
-    processedAuthors += 1;
-    report(0.25 + (authorIds.length ? 0.25 * processedAuthors / authorIds.length : 0));
-  }));
-  if (authorIds.length === 0) report(0.5);
+  await waitForInitialLoadDebugStep();
+  throwIfFeedAborted(signal);
+  const profiles = await getDisplayUserProfilesByIds(authorIds, { timeoutMs: 2500, signal });
+  throwIfFeedAborted(signal);
+  report(0.5);
   const enriched: FeedPostViewModel[] = [];
   for (const [index, post] of posts.entries()) {
     throwIfFeedAborted(signal);
     await waitForInitialLoadDebugStep();
     // Never fall back to creation-time profile fields. If the current profile
     // is unavailable, render the same neutral state for every post by uid.
-    const author = profileMap.get(post.userId) ?? null;
+    const author = post.userId ? toRenderProfile(profiles[post.userId]) : null;
     const quote = sources[index];
     const quoteUserId = typeof quote?.userId === 'string' ? quote.userId : '';
-    const quoteAuthor = quoteUserId ? profileMap.get(quoteUserId) : null;
+    const quoteAuthor = quoteUserId ? toRenderProfile(profiles[quoteUserId]) : null;
     const quotedPost = quote ? {
       ...quote,
       authorDisplayName: quoteAuthor?.displayName || '',

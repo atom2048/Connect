@@ -16,7 +16,7 @@ import {
   logout,
 } from '../auth.ts';
 import {
-  getUserProfile, getDisplayUserProfile, getLatestProfileProjection, getPostViewerStates, enrichCommentRecords, updateUserProfile, uploadProfileImage, createUserProfile, prefetchPostMediaURL,
+  getUserProfile, getDisplayUserProfile, getDisplayUserProfilesByIds, getLatestProfileProjection, getPostViewerStates, enrichCommentRecords, updateUserProfile, uploadProfileImage, createUserProfile, prefetchPostMediaURL,
   getFeedPosts, cancelScheduledPost, getScheduledPosts, getUserPosts, getPostById, getPostsByIds, createPost, createQuotePost, updatePost, deletePost,
   toggleLike, hasLiked, getComments, addComment,
   searchUsers, getAllUsers,
@@ -238,17 +238,14 @@ async function enrichPosts(posts: DbPost[], currentUserId = ''): Promise<Profile
     resolvePostQuoteSources(posts),
   ]);
   const authorIds = [...new Set([...posts.map(post => post.userId), ...sources.map(source => source?.userId)].filter((id): id is string => Boolean(id)))];
-  const profileMap = new Map<string, RenderProfile | null>();
-  await Promise.all(authorIds.map(async (uid) => {
-    profileMap.set(uid, toRenderProfile(await getDisplayUserProfile(uid).catch((): null => null)));
-  }));
+  const profiles = await getDisplayUserProfilesByIds(authorIds);
   return posts.map((post, index): ProfileEnrichedPost => {
     const userId = post.userId || '';
     // Never use the post's creation-time author snapshot for display.
-    const author = profileMap.get(userId) ?? null;
+    const author = toRenderProfile(profiles[userId]);
     const quote = sources[index];
     const quoteUserId = typeof quote?.userId === 'string' ? quote.userId : '';
-    const quoteAuthor = quoteUserId ? profileMap.get(quoteUserId) : null;
+    const quoteAuthor = quoteUserId ? toRenderProfile(profiles[quoteUserId]) : null;
     const quotedPost = quote ? {
       ...quote,
       authorDisplayName: quoteAuthor?.displayName || '',
