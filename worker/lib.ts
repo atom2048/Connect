@@ -86,13 +86,16 @@ export function profileFromRow(row: ProfileRow | null): Record<string, unknown> 
     id: row.id,
     displayName: row.display_name,
     username: row.username,
-    email: row.email ?? null,
     bio: row.bio ?? '',
     avatarUrl: row.avatar_url ?? null,
     coverUrl: row.cover_url ?? null,
     avatarColor: row.avatar_color || '#4f46e5',
     counts: parseJson(row.counts_json, {}),
   };
+}
+
+export function accountProfileFromRow(row: ProfileRow | null): Record<string, unknown> | null {
+  return row ? { ...profileFromRow(row), email: row.email ?? null } : null;
 }
 
 type AuthorProjection = Pick<PostRow, 'author_id' | 'author_profile_id' | 'author_name' | 'author_username' | 'author_avatar_url' | 'author_avatar_color'>;

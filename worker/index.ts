@@ -16,6 +16,7 @@ import {
   postFromRow,
   parseJson,
   profileFromRow,
+  accountProfileFromRow,
   productionFixturePredicate,
   isProductionFixturePost,
   run,
@@ -255,7 +256,7 @@ async function bootstrap(request: Request, env: Env): Promise<Response> {
   if (viewer) await ensureProfile(ctx, viewer);
   const feed = await queryPosts(ctx, viewer?.id ?? null, request, env, { cursor: null, limit: 20 });
   const profile = viewer ? await getProfile(ctx, viewer.id) : null;
-  return json({ viewer, profile: profileFromRow(profile), feed: feed.rows, nextCursor: feed.nextCursor, database: true }, { headers: { 'Cache-Control': 'private, no-store' } }, ctx.reads);
+  return json({ viewer, profile: accountProfileFromRow(profile), feed: feed.rows, nextCursor: feed.nextCursor, database: true }, { headers: { 'Cache-Control': 'private, no-store' } }, ctx.reads);
 }
 
 async function feed(request: Request, env: Env): Promise<Response> {
@@ -295,8 +296,12 @@ async function profile(request: Request, env: Env, profileId: string): Promise<R
   const row = await getProfile(ctx, profileId);
   if (!row) return error('profile_not_found', 404, ctx.reads);
   const url = new URL(request.url);
+  const projection = viewer?.id === profileId ? accountProfileFromRow(row) : profileFromRow(row);
+  if (url.searchParams.get('includePosts') === 'false') {
+    return json({ profile: projection, posts: [], nextCursor: null }, {}, ctx.reads);
+  }
   const result = await queryPosts(ctx, viewer?.id ?? null, request, env, { cursor: url.searchParams.get('cursor'), limit: normalizeLimit(url.searchParams.get('limit')), authorId: profileId });
-  return json({ profile: profileFromRow(row), posts: result.rows, nextCursor: result.nextCursor }, {}, ctx.reads);
+  return json({ profile: projection, posts: result.rows, nextCursor: result.nextCursor }, {}, ctx.reads);
 }
 
 async function profilesByIds(request: Request, env: Env): Promise<Response> {
@@ -307,9 +312,7 @@ async function profilesByIds(request: Request, env: Env): Promise<Response> {
   if (!ids.length) return json({ profiles: [] });
   const ctx = createQueryContext(env);
   const rows = await all<ProfileRow>(ctx, `SELECT * FROM profiles WHERE id IN (${ids.map(() => '?').join(',')})`, ids);
-  const profiles = rows.map(profileFromRow)
-    .filter((profile): profile is Record<string, unknown> => Boolean(profile))
-    .map(({ email: _email, ...profile }) => profile);
+  const profiles = rows.map(profileFromRow).filter(Boolean);
   return json({ profiles }, {}, ctx.reads);
 }
 
@@ -650,7 +653,7 @@ async function updateProfile(request: Request, env: Env, profileId: string): Pro
   try {
     await run(ctx, `UPDATE profiles SET display_name = ?, username = ?, bio = ?, avatar_url = ?, avatar_color = ?, updated_at = ? WHERE id = ?`, [displayName, username, (input.bio || '').trim().slice(0, 500), input.avatarUrl || null, input.avatarColor || '#4f46e5', now(), profileId]);
   } catch { return error('username_taken', 409, ctx.reads); }
-  return json({ profile: profileFromRow(await getProfile(ctx, profileId)) }, {}, ctx.reads);
+  return json({ profile: accountProfileFromRow(await getProfile(ctx, profileId)) }, {}, ctx.reads);
 }
 
 async function canonicalFirestoreRecord(projectId: string, path: string, authorization: string | null) {
