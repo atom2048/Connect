@@ -3942,6 +3942,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   color: var(--muted);
   pointer-events: none;
 }
+.explore-search-icon svg {
+  display: block;
+  width: 20px;
+  height: 20px;
+}
 .explore-search-field .form-input {
   width: 100%;
   min-width: 0;
