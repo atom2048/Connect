@@ -79,3 +79,5 @@ Anonymous Chromium ran three cold and three warm feed navigations per device pro
 | Mobile throttled warm | 664 → 548 ms | 640 / 692 → 520 / 572 ms | 188 → 173 ms |
 
 At three samples, the nearest-rank p95 equals the maximum. Cold median JavaScript transfer was 192,773 B before and 192,750 B after. The desktop warm LCP sample regressed despite the lower request count. The cause is unverified. These lab runs do not establish field LCP, INP or an overall database savings percentage.
+
+The follow-up Worker release honors `includePosts=false` on single-profile requests. The same public metadata path reported one D1 query invocation after deployment, down from two before deployment. The default profile timeline still includes its posts. This saves a query on single-profile projection reads and is separate from the batched-list measurements.

@@ -15,3 +15,7 @@ References: [Firebase ID token requirements](https://firebase.google.com/docs/au
 ## Dependency scan
 
 For the Worker dependency release, `npm audit --omit=dev --package-lock-only` reported zero high or critical advisories and six moderate advisories for commit `705d77d`. The preceding lockfile had two high and two critical advisories. The scan covers the dependency graph reported by npm and is separate from application and infrastructure review. npm 11.7.0 resolved the targeted overrides after npm 10 failed while building the dependency tree. npm 10.9.3 installed the resulting lockfile with `npm ci`.
+
+Audit the full build graph separately. Connect's client build includes Firebase SDK code installed from `devDependencies`, so the production-only npm dependency filter does not describe everything shipped to browsers.
+
+The Worker uses a public profile projection for search and non-owner profile reads and an account projection for authenticated owner paths. The local D1 integration verifies both response contracts with synthetic accounts.
