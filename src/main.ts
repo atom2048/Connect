@@ -144,44 +144,55 @@ function syncAccountControls(authenticated: boolean): void {
   container.dataset.authenticated = authenticated ? 'true' : 'false';
 }
 
-let bottomNavResizeObserver: ResizeObserver | null = null;
-let bottomNavMutationObserver: MutationObserver | null = null;
-let bottomNavWindowSync: (() => void) | null = null;
+let stopTrackingBottomNavigation: (() => void) | undefined;
+
 function trackBottomNavigationInset(): void {
-  bottomNavResizeObserver?.disconnect();
-  bottomNavMutationObserver?.disconnect();
-  if (bottomNavWindowSync) {
-    window.removeEventListener('resize', bottomNavWindowSync);
-    window.visualViewport?.removeEventListener('resize', bottomNavWindowSync);
-  }
+  stopTrackingBottomNavigation?.();
   const nav = document.getElementById('bottom-nav');
-  const sync = (): void => {
-    const root = document.documentElement;
-    if (!nav || nav.classList.contains('hidden') || getComputedStyle(nav).display === 'none') {
-      root.style.setProperty('--bottom-nav-height', '0px');
-      root.style.setProperty('--bottom-nav-bottom-offset', '0px');
-      root.style.setProperty('--bottom-nav-content-inset', '0px');
-      return;
-    }
-    const rect = nav.getBoundingClientRect();
-    const height = Math.max(0, rect.height);
-    const bottomOffset = Math.max(0, window.innerHeight - rect.bottom);
-    root.style.setProperty('--bottom-nav-height', `${height}px`);
-    root.style.setProperty('--bottom-nav-bottom-offset', `${bottomOffset}px`);
-    root.style.setProperty('--bottom-nav-content-inset', `${calculateBottomNavigationContentInset(rect, window.innerHeight)}px`);
+  const style = document.documentElement.style;
+  const properties = ['--bottom-nav-height', '--bottom-nav-bottom-offset', '--bottom-nav-content-inset'];
+  let frame: number | undefined;
+
+  const update = (): void => {
+    frame = undefined;
+    const viewportHeight = window.innerHeight;
+    const bounds = nav && !nav.classList.contains('hidden') ? nav.getBoundingClientRect() : null;
+    const rect = bounds && bounds.height > 0 ? bounds : null;
+    const values = [
+      rect?.height ?? 0,
+      rect ? Math.max(0, viewportHeight - rect.bottom) : 0,
+      calculateBottomNavigationContentInset(rect, viewportHeight),
+    ];
+    properties.forEach((property, index) => {
+      const value = `${values[index]}px`;
+      if (style.getPropertyValue(property) !== value) style.setProperty(property, value);
+    });
   };
-  bottomNavWindowSync = sync;
-  sync();
-  if (nav && typeof ResizeObserver !== 'undefined') {
-    bottomNavResizeObserver = new ResizeObserver(sync);
-    bottomNavResizeObserver.observe(nav);
+
+  // Visibility, resize and viewport notifications can arrive together. Let
+  // the route begin loading before measuring the resulting layout once.
+  const schedule = (): void => {
+    if (frame === undefined) frame = window.requestAnimationFrame(update);
+  };
+
+  const resizeObserver = nav && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(schedule) : null;
+  const mutationObserver = nav && typeof MutationObserver !== 'undefined' ? new MutationObserver(schedule) : null;
+  if (nav) {
+    resizeObserver?.observe(nav);
+    mutationObserver?.observe(nav, { attributes: true, attributeFilter: ['class', 'style'] });
   }
-  if (nav && typeof MutationObserver !== 'undefined') {
-    bottomNavMutationObserver = new MutationObserver(sync);
-    bottomNavMutationObserver.observe(nav, { attributes: true, attributeFilter: ['class', 'style'] });
-  }
-  window.addEventListener('resize', sync, { passive: true });
-  window.visualViewport?.addEventListener('resize', sync, { passive: true });
+  const viewport = window.visualViewport;
+  window.addEventListener('resize', schedule, { passive: true });
+  viewport?.addEventListener('resize', schedule, { passive: true });
+  schedule();
+
+  stopTrackingBottomNavigation = () => {
+    if (frame !== undefined) window.cancelAnimationFrame(frame);
+    resizeObserver?.disconnect();
+    mutationObserver?.disconnect();
+    window.removeEventListener('resize', schedule);
+    viewport?.removeEventListener('resize', schedule);
+  };
 }
 
 function isAuthRoute(path = getCurrentRoutePath()): boolean {
