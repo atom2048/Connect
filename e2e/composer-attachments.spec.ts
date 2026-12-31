@@ -76,6 +76,7 @@ async function measurePhoto(page: Page, filename: string, includeVideo: boolean)
 }
 
 test('measures selection to decoded preview and the next painted frame', async ({ page }) => {
+  test.skip(process.env.VERCEL === '1', 'Frame timing is collected in a regular browser outside the serverless release runner.');
   test.setTimeout(120_000);
   await mount(page);
   const preview = page.locator('#composer-fullscreen-image-previews');
@@ -102,6 +103,30 @@ test('measures selection to decoded preview and the next painted frame', async (
     expect(mixed.domMs!).toBeLessThan(100);
     await expect(page.locator('#composer-fullscreen-video-preview-video')).toHaveAttribute('src', /^blob:/);
   }
+});
+
+test('renders photos from a mixed selection while the video duration check is blocked', async ({ page }) => {
+  test.skip(baseline, 'The previous composer waits for video metadata before displaying the image.');
+  await page.addInitScript(() => {
+    const source = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src')!;
+    Object.defineProperty(HTMLMediaElement.prototype, 'src', {
+      ...source,
+      set(this: HTMLMediaElement, value: string) {
+        if (this instanceof HTMLVideoElement && !this.isConnected && value.startsWith('blob:')) return;
+        source.set!.call(this, value);
+      },
+    });
+  });
+  await mount(page);
+  const video = await import('node:fs/promises').then(fs => fs.readFile(videoPath));
+  await page.locator('#post-image-file').setInputFiles([
+    { name: 'first.webm', mimeType: 'video/webm', buffer: video },
+    { name: 'without-waiting.jpg', mimeType: 'image/jpeg', buffer: await photo },
+  ]);
+  const image = page.locator('#composer-fullscreen-image-previews img');
+  await expect(image).toHaveAttribute('src', /^blob:/);
+  await expect.poll(() => image.evaluate(element => (element as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  await expect(page.locator('#composer-fullscreen-video-preview-video')).toHaveAttribute('src', /^blob:/);
 });
 
 test('opens the media picker in one click and retains the original preview while editing ALT', async ({ page }) => {

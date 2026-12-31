@@ -149,3 +149,16 @@ Five cold runs per release were repeated directly on the legacy production origi
 | LCP | 9,360 ms | 7,588 ms | 8,140 / 10,748 ms | 6,096 / 8,028 ms |
 
 Median LCP fell 18.9% in these sequential lab runs. The mobile result remains above the target and cannot be used as a field percentile.
+
+## Composer attachment previews
+
+A Windows Chromium lab run compared the old composer at `06ad5a5` with the immediate-preview implementation. The test selected the same synthetic 1600 × 1200 JPEG ten times per version after one warm-up. A capture-phase file-input listener marked selection. A mutation observer recorded when the image entered the DOM and annotated it for the browser's Element Timing API, which supplied the paint timestamp.
+
+| From the picker change event | Before | After |
+| --- | ---: | ---: |
+| Image-only selection to paint, median | 181.5 ms | 110.4 ms |
+| Image-only selection to paint, p95 | 198.5 ms | 215.6 ms |
+| Video selected before the image, image inserted into the DOM | 11.7 ms | 2.7 ms |
+| Video selected before the image, image painted | 198.4 ms | 179.7 ms |
+
+The mixed selection was measured once per version. The application produced its preview element in a few milliseconds, and four of ten updated image-only samples painted within 100 ms. Browser decode and frame scheduling limited the paint results. Chrome with Android emulation and WebKit with iPhone emulation passed the picker and attachment tests. Native chooser presentation depends on the device and browser and was not tested on physical phones.
