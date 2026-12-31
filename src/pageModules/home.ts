@@ -376,20 +376,23 @@ async function enrichPosts(posts: FeedPostViewModel[], currentUserId = '', initi
     report(0);
   }
   const quoteSources = resolvePostQuoteSources(posts, signal);
-  const states = currentUserId
-    ? await withTimeout(getPostViewerStates(posts.map(post => post.id), currentUserId), 1200, signal)
+  const viewerStates = currentUserId
+    ? withTimeout(getPostViewerStates(posts.map(post => post.id), currentUserId), 1200, signal)
       .catch(() => ({ liked: new Set<string>(), bookmarked: new Set<string>(), reposted: new Set<string>() }))
-    : { liked: new Set<string>(), bookmarked: new Set<string>(), reposted: new Set<string>() };
-  throwIfFeedAborted(signal);
-  report(0.25);
+    : Promise.resolve({ liked: new Set<string>(), bookmarked: new Set<string>(), reposted: new Set<string>() });
   // authorDisplayName/authorUsername/authorPhotoURL are legacy creation-time
   // snapshots. They must never win over the profile document when rendering.
   // Resolve every author ID freshly, including the author embedded in quotes.
   const sources = await quoteSources;
+  throwIfFeedAborted(signal);
+  report(0.25);
   const authorIds = [...new Set([...posts.map(post => post.userId), ...sources.map(source => source?.userId)].filter((id): id is string => Boolean(id)))];
   await waitForInitialLoadDebugStep();
   throwIfFeedAborted(signal);
-  const profiles = await getDisplayUserProfilesByIds(authorIds, { timeoutMs: 2500, signal });
+  const [profiles, states] = await Promise.all([
+    getDisplayUserProfilesByIds(authorIds, { timeoutMs: 2500, signal }),
+    viewerStates,
+  ]);
   throwIfFeedAborted(signal);
   report(0.5);
   const enriched: FeedPostViewModel[] = [];
@@ -1812,7 +1815,6 @@ function renderFeedPosts() {
   }
 
   setupPostEventListeners(container);
-  recordVisiblePostViews(container);
   bindFeedLoadMore(container);
 }
 
@@ -1874,9 +1876,10 @@ function bindFeedLoadMore(container: HTMLElement): void {
 }
 
 function recordVisiblePostViews(container: HTMLElement | null): void {
-  const cards = Array.from(container?.querySelectorAll<AppDomElement>('.post-card[data-post-id]:not(.post-card-pruned)') || []);
+  const viewerId = getState('user')?.uid;
+  if (!container || !viewerId) return;
+  const cards = container.querySelectorAll<AppDomElement>('.post-card[data-post-id]:not(.post-card-pruned)');
   if (typeof IntersectionObserver === 'undefined') {
-    const viewerId = getState('user')?.uid || '';
     cards.forEach(card => recordPostViewOnce(card, viewerId));
     return;
   }
@@ -1888,7 +1891,8 @@ function recordVisiblePostViews(container: HTMLElement | null): void {
         const card = entry.target as AppDomElement;
         postViewObserver?.unobserve(card);
         pendingPostViewTargets.delete(card);
-        const viewerId = getState('user')?.uid || '';
+        const viewerId = getState('user')?.uid;
+        if (!viewerId) return;
         window.setTimeout(() => {
           if (card.isConnected && viewerId === (getState('user')?.uid || '')) recordPostViewOnce(card, viewerId);
         }, 350);
@@ -2827,7 +2831,8 @@ export function setupPostEventListeners(container: HTMLElement | null): void {
     link.addEventListener('click', () => {
       const parentCard = link.closest('.post-card') as HTMLElement | null;
       const postId = parentCard?.dataset.postId;
-      if (postId) recordPostProfileClick(postId, getState('user')?.uid || '').catch(() => {});
+      const viewerId = getState('user')?.uid;
+      if (postId && viewerId) recordPostProfileClick(postId, viewerId).catch(() => {});
     });
   });
 

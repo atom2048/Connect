@@ -1926,20 +1926,23 @@ export function prefetchPostVideoURL(postId: string, sourceURL: string, commentI
   return prefetchPostMediaURL(postId, sourceURL, 'video', 0);
 }
 
-export async function recordPostView(postId: string, viewerId = ''): Promise<void> {
-  if (!postId) return;
-  const viewId = `${postId}_${viewerId || 'anon'}_${new Date().toISOString().slice(0, 10)}`;
-  const viewRef = doc(db, 'postViews', viewId);
-  const snap = await getDoc(viewRef).catch((): null => null);
-  if (snap?.exists?.()) return;
-  await setDoc(viewRef, { postId, viewerId, viewedAt: serverTimestamp() }).catch((): void => {});
-  await updateDoc(doc(db, 'posts', postId), { viewCount: increment(1) }).catch((): void => {});
+export async function recordPostView(postId: string, viewerId: string): Promise<void> {
+  if (!postId || !viewerId || auth.currentUser?.uid !== viewerId) return;
+  const viewId = `${postId}_${viewerId}_${new Date().toISOString().slice(0, 10)}`;
+  const batch = writeBatch(db);
+  // The event can only be created once. A duplicate view rejects the entire
+  // batch, so it cannot increment the counter after the event already exists.
+  batch.set(doc(db, 'postViews', viewId), { postId, viewerId, viewedAt: serverTimestamp() });
+  batch.update(doc(db, 'posts', postId), { viewCount: increment(1) });
+  await batch.commit().catch(() => {});
 }
 
-export async function recordPostProfileClick(postId: string, viewerId = ''): Promise<void> {
-  if (!postId) return;
-  await addDoc(collection(db, 'postProfileClicks'), { postId, viewerId, clickedAt: serverTimestamp() }).catch((): void => {});
-  await updateDoc(doc(db, 'posts', postId), { profileClickCount: increment(1) }).catch((): void => {});
+export async function recordPostProfileClick(postId: string, viewerId: string): Promise<void> {
+  if (!postId || !viewerId || auth.currentUser?.uid !== viewerId) return;
+  const batch = writeBatch(db);
+  batch.set(doc(collection(db, 'postProfileClicks')), { postId, viewerId, clickedAt: serverTimestamp() });
+  batch.update(doc(db, 'posts', postId), { profileClickCount: increment(1) });
+  await batch.commit().catch(() => {});
 }
 
 // ============================================================
