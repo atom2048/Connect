@@ -99,6 +99,17 @@ At five samples, the nearest-rank p95 equals the maximum. The additional observa
 
 Four additional cold mobile Chromium runs on production frontend `06ad5a5` all identified the first post’s image as LCP. The browser began requesting that same-origin WebP 824–1,094 ms after the content response completed. The response transferred approximately 30 kB. This identifies delayed request discovery alongside startup and rendering work.
 
+### Leading image preload experiment
+
+Four alternating mobile cold navigations per variant compared protected preview `06ad5a5` with `77dada8` through the same loopback relay and the same browser network and CPU throttling. Every navigation rendered 13 feed posts and measured the first post image as LCP.
+
+| Metric | Baseline median | Preload median | Baseline min / p95 | Preload min / p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Time from content response end to image request start | 825 ms | 31 ms | 783 / 940 ms | 10 / 38 ms |
+| LCP | 10,396 ms | 10,470 ms | 9,932 / 10,536 ms | 9,540 / 10,804 ms |
+
+Each navigation requested the image once. A separate Data Saver check confirmed the browser used its regular image request. The preload reduced request discovery time, while the measured LCP showed no improvement. The relay adds overhead, so these absolute values cannot be compared with direct production samples. The experiment stayed in Preview and was removed from the branch's release candidate.
+
 ## Start authenticated feed content alongside ranking
 
 Release `06ad5a5` starts the authenticated content request while relationship and ranking requests are in progress. The content endpoint still authorizes the request and the client applies the same tab filter and ranking to the results.
