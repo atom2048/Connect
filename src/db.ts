@@ -1734,30 +1734,26 @@ export async function getFeedPosts(userId: string, cursor: number | ContentCurso
   const friendIdsPromise = getUserFriendIds(userId).catch((): string[] => []);
   const signalsPromise = singleFlight(`firestore-feed-signals:${userId || 'guest'}`, () => getFeedSignals(userId, friendIdsPromise))
     .catch((): FeedSignals => emptyFeedSignals());
-  let signals = emptyFeedSignals();
-  let friendIds: string[] = [];
-  if (mode === 'friends') {
-    // Private/friends visibility must be decided with an authenticated friend
-    // list before posts are accepted. Recommendation hints stay deferred.
-    friendIds = await friendIdsPromise;
-    signals.friends = new Set(friendIds);
-  } else {
-    // Likes, comments, and notification fan-out are optional recommendation
-    // hints. A bounded budget keeps them from blocking the first post query.
-    signals = await withTimeout(signalsPromise, 350).catch((error: unknown): FeedSignals => {
+  // The content API independently enforces visibility. The client can fetch
+  // posts while gathering the signals used to select and order them.
+  const rankingSignals = mode === 'friends'
+    ? friendIdsPromise.then(friends => ({ ...emptyFeedSignals(), friends: new Set(friends) }))
+    : withTimeout(signalsPromise, 350).catch((error: unknown): FeedSignals => {
       const info = classifyStartupError(error);
       trace?.event('feed-signals', 'skipped', { endpointCategory: 'firestore-signals', errorType: info.kind });
       return emptyFeedSignals();
     });
-    friendIds = [...signals.friends];
-  }
-  const userIds = new Set([...friendIds, ...signals.repliedToUsers, ...signals.repliedByUsers, userId]);
 
   let allPosts: PostRecord[] = [];
   let lastVisible: ContentCursor | null = null;
+  let signals: FeedSignals;
   const safePageSize = Math.min(Math.max(Number(pageSize) || 10, 1), 20);
   try {
-    const page = await readContent({ action: 'feed', cursor: typeof cursor === 'object' ? cursor : null, limit: safePageSize });
+    const [page, collectedSignals] = await Promise.all([
+      readContent({ action: 'feed', cursor: typeof cursor === 'object' ? cursor : null, limit: safePageSize }),
+      rankingSignals,
+    ]);
+    signals = collectedSignals;
     lastVisible = page.cursor || null;
     allPosts = (page.posts || []).filter(isRecord).map(data => toPostRecord(data, stringValue(data.id)));
   } catch (e) {
@@ -1772,6 +1768,7 @@ export async function getFeedPosts(userId: string, cursor: number | ContentCurso
     throw e;
   }
 
+  const userIds = new Set([...signals.friends, ...signals.repliedToUsers, ...signals.repliedByUsers, userId]);
   let filtered = mode === 'recommended'
     ? [...allPosts]
     : allPosts.filter(p => userIds.has(p.userId));
