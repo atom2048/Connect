@@ -78,6 +78,35 @@ Anonymous Chromium ran three cold and three warm feed navigations per device pro
 | Mobile throttled cold | 3,760 → 3,360 ms | 3,664 / 3,968 → 3,224 / 3,576 ms | 2,015 → 1,510 ms |
 | Mobile throttled warm | 664 → 548 ms | 640 / 692 → 520 / 572 ms | 188 → 173 ms |
 
-At three samples, the nearest-rank p95 equals the maximum. Cold median JavaScript transfer was 192,773 B before and 192,750 B after. The desktop warm LCP sample regressed despite the lower request count. The cause is unverified. These lab runs do not establish field LCP, INP or an overall database savings percentage.
+At three samples, the nearest-rank p95 equals the maximum. Cold median JavaScript transfer was 192,773 B before and 192,750 B after. The desktop warm LCP sample increased at the feed-ready cutoff. The follow-up below identifies the elements measured at that cutoff. These lab runs do not establish field LCP, INP or an overall database savings percentage.
 
 The follow-up Worker release honors `includePosts=false` on single-profile requests. The same public metadata path reported one D1 query invocation after deployment, down from two before deployment. The default profile timeline still includes its posts. This saves a query on single-profile projection reads and is separate from the batched-list measurements.
+
+## Identifying the LCP element
+
+The first desktop warm measurements stopped when the feed became visible. In a follow-up on production frontend `f34c6a8`, two of five desktop warm samples recorded the guest call-to-action paragraph at 244–248 ms. The other three recorded a post image at 960–996 ms. The samples with similar early rendering times contained different LCP elements, so the earlier desktop warm results cannot establish a regression in image loading.
+
+A separate run on the same release observed the page for 1,500 ms after the feed appeared. All 20 samples then recorded a post as the LCP candidate. The script records the candidate category, element type, size, and content/profile request timings without retaining post text, author identifiers or media URLs.
+
+| Anonymous Chromium profile | Median LCP | LCP min / p95 | Samples |
+| --- | ---: | ---: | ---: |
+| Desktop cold | 1,988 ms | 1,968 / 2,200 ms | 5 |
+| Desktop warm | 1,052 ms | 912 / 1,084 ms | 5 |
+| Mobile throttled cold | 9,316 ms | 9,116 / 10,620 ms | 5 |
+| Mobile throttled warm | 2,972 ms | 2,480 / 3,188 ms | 5 |
+
+At five samples, the nearest-rank p95 equals the maximum. The additional observation window has a different cutoff from the feed-ready measurement. Mobile cold image rendering remains above the LCP target in this lab profile.
+
+## Start authenticated feed content alongside ranking
+
+Release `06ad5a5` starts the authenticated content request while relationship and ranking requests are in progress. The content endpoint still authorizes the request and the client applies the same tab filter and ranking to the results.
+
+Five warm authenticated Chromium navigations on the legacy production origin were measured before and after release with the same ordinary account, 390 × 175 viewport, 150 ms network latency, 1.5 Mbps down and 750 Kbps up. Every sample rendered 13 posts.
+
+| Time from navigation | Before median | After median | Before min / p95 | After min / p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Content request start | 1,045 ms | 656 ms | 998 / 1,071 ms | 643 / 671 ms |
+| Content response complete | 1,706 ms | 1,332 ms | 1,685 / 1,831 ms | 1,311 / 1,354 ms |
+| First feed post visible | 2,742 ms | 2,242 ms | 2,483 / 2,796 ms | 2,229 / 2,264 ms |
+
+Median feed readiness fell 18.2% in these sequential production lab runs. After release, both production origins also rendered ten trending posts in a guest session and after login, and both switched between the Recommended and Friends feed tabs. These results do not measure field LCP or latency for all accounts.
