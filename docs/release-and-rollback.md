@@ -58,3 +58,7 @@ Cloudflare deployment `0757a89c-3286-4362-9c08-2f37931db9fc` serves Worker versi
 ## Parallel feed request release
 
 Both production domains were promoted to Vercel deployment `dpl_Hnh1pmbNCaJ6CytXLuUCiBtnatBH` built from `06ad5a5aecf92e4f8049f211515fb37cfb81ffa9`. All 299 staged source files matched the clean Git archive. The staged root, health and service worker returned HTTP 200. Both domains rendered ten trending posts before and after ordinary Firebase sign-in and loaded the Recommended and Friends tabs. The rollback predecessor is `dpl_B96VLoEyCiPYuHYy2jmjhXU7BbwK`. [GitHub release gate](https://github.com/atom2048/Connect/actions/runs/52911868887)
+
+## Bottom navigation layout release
+
+Both production domains serve Vercel deployment `dpl_H2a4AC6K2TcR8cJro44nJCjrUkfk` built from `541f9c6d84219d5dd8c8446d149b579e212ed39d`. All 299 staged source files matched the clean Git archive. The staged root, health and service worker returned HTTP 200 before promotion. Both production origins displayed ten trending posts before and after ordinary Firebase sign-in. The signed-in feed confirmed its navigation inset and the shared Material Symbols for search and compose. The rollback predecessor is `dpl_Hnh1pmbNCaJ6CytXLuUCiBtnatBH`. [GitHub release gate](https://github.com/atom2048/Connect/actions/runs/52949272201)

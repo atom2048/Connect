@@ -123,3 +123,29 @@ Five warm authenticated Chromium navigations on the legacy production origin wer
 | First feed post visible | 2,742 ms | 2,242 ms | 2,483 / 2,796 ms | 2,229 / 2,264 ms |
 
 Median feed readiness fell 18.2% in these sequential production lab runs. After release, both production origins also rendered ten trending posts in a guest session and after login, and both switched between the Recommended and Friends feed tabs. These results do not measure field LCP or latency for all accounts.
+
+## Move bottom navigation measurement out of feed startup
+
+Chromium CPU sampling on the legacy production origin attributed 949–1,107 ms of sampled time before the anonymous content request to the bottom navigation's synchronous layout callback in three throttled cold runs. The application now batches resize and visibility events into one pending animation frame, reads geometry once and writes only changed inset values. The visible bar keeps its declared 68 px minimum height, independent of the measured height used for content padding.
+
+Five alternating cold navigations per variant compared previews `557f3d7` and `541f9c6` through the same loopback relay. Chromium used a 390 × 844 viewport, 4× CPU throttling, 150 ms network latency, 1.5 Mbps down and 750 Kbps up. Every run displayed 12 posts and identified the first post image as LCP.
+
+| Metric | Before median | After median | Before min / p95 | After min / p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Route resolution to feed request | 722 ms | 22 ms | 608 / 804 ms | 4 / 64 ms |
+| Content request start | 6,009 ms | 5,368 ms | 5,952 / 6,691 ms | 5,180 / 5,635 ms |
+| First feed post inserted | 8,584 ms | 8,015 ms | 7,985 / 9,988 ms | 7,467 / 8,556 ms |
+| LCP | 9,916 ms | 9,564 ms | 9,472 / 11,900 ms | 8,832 / 9,976 ms |
+
+The preview timing includes relay overhead. The browser regression test verified that the reserved inset tracks visibility, resizing and the real navigation geometry. A standard Firebase account also verified the new shared Material Symbols in the Explore search field and compose button, and saw ten trending posts.
+
+Five cold runs per release were repeated directly on the legacy production origin with the same throttling profile. The application was in the guest state, each run displayed 12 posts, and the first post image was the LCP element in all ten runs.
+
+| Metric | Before median | After median | Before min / p95 | After min / p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Route resolution to feed request | 1,199 ms | 22 ms | 895 / 1,238 ms | 5 / 51 ms |
+| Content request start | 4,949 ms | 3,073 ms | 4,162 / 5,123 ms | 2,569 / 3,901 ms |
+| First feed post inserted | 6,949 ms | 5,945 ms | 5,949 / 8,034 ms | 4,541 / 6,116 ms |
+| LCP | 9,360 ms | 7,588 ms | 8,140 / 10,748 ms | 6,096 / 8,028 ms |
+
+Median LCP fell 18.9% in these sequential lab runs. The mobile result remains above the target and cannot be used as a field percentile.
