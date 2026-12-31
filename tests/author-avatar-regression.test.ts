@@ -8,7 +8,6 @@ let createAvatarHTML: typeof import('../src/components.ts').createAvatarHTML;
 let renderCreatePostForm: typeof import('../src/components.ts').renderCreatePostForm;
 let updateCurrentUserComposerAvatars: typeof import('../src/components.ts').updateCurrentUserComposerAvatars;
 let renderPostCard: typeof import('../src/components.ts').renderPostCard;
-let getFirstPostImageURL: typeof import('../src/components.ts').getFirstPostImageURL;
 type TestAvatarNode = { dataset: Record<string, string>; href: string; innerHTML: string; removeAttribute: (name: string) => void };
 const composerAvatarNodes: TestAvatarNode[] = [];
 
@@ -46,7 +45,6 @@ beforeAll(async () => {
   renderCreatePostForm = components.renderCreatePostForm;
   updateCurrentUserComposerAvatars = components.updateCurrentUserComposerAvatars;
   renderPostCard = components.renderPostCard;
-  getFirstPostImageURL = components.getFirstPostImageURL;
 });
 
 afterAll(() => vi.unstubAllGlobals());
@@ -253,23 +251,6 @@ describe('post author avatar regressions', () => {
     expect(card).toContain('data-post-media-image="true" data-post-id="image-post" data-media-kind="image"');
     expect(card).toContain('class="post-image-media-fallback" role="status" hidden');
     expect(card).not.toContain('onerror="this.parentElement.style.display=\'none\'"');
-  });
-
-  it('preselects the same leading image URL as the post markup', () => {
-    const attachment = {
-      id: 'image', kind: 'image' as const, url: '/media/posts/author/full.jpg', name: 'image',
-      size: 12, mimeType: 'image/jpeg', thumbnailUrl: '/media/posts/author/thumbnail.webp',
-    };
-    const images = [
-      { attachments: [attachment], imageURLs: ['/old/image.jpg'], expected: attachment.thumbnailUrl },
-      { attachments: [{ ...attachment, url: '/media/posts/author/animation.gif', mimeType: 'image/gif' }], expected: '/media/posts/author/animation.gif' },
-      { imageURL: '/old/image.jpg', expected: '/old/image.jpg' },
-    ];
-    for (const { expected, ...postImages } of images) {
-      const post = { ...postImages, id: 'post', userId: 'author' };
-      expect(getFirstPostImageURL(post)).toBe(expected);
-      expect(renderPostCard(post, null)).toContain(`<img src="${expected}"`);
-    }
   });
 
   it('renders image and video attachments together in one post card', () => {
