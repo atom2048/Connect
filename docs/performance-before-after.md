@@ -97,6 +97,8 @@ A separate run on the same release observed the page for 1,500 ms after the feed
 
 At five samples, the nearest-rank p95 equals the maximum. The additional observation window has a different cutoff from the feed-ready measurement. Mobile cold image rendering remains above the LCP target in this lab profile.
 
+Four additional cold mobile Chromium runs on production frontend `06ad5a5` all identified the first post’s image as LCP. The browser began requesting that same-origin WebP 824–1,094 ms after the content response completed. The response transferred approximately 30 kB. This identifies delayed request discovery alongside startup and rendering work.
+
 ## Start authenticated feed content alongside ranking
 
 Release `06ad5a5` starts the authenticated content request while relationship and ranking requests are in progress. The content endpoint still authorizes the request and the client applies the same tab filter and ranking to the results.

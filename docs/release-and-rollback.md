@@ -54,3 +54,7 @@ Both frontend domains serve Vercel deployment `dpl_B96VLoEyCiPYuHYy2jmjhXU7BbwK`
 ## Worker public profile projection release
 
 Cloudflare deployment `0757a89c-3286-4362-9c08-2f37931db9fc` serves Worker version `fd0654e9-78cc-4ed5-bffa-ad21b5a8ad15` at 100%. The uploaded bundle matched the local dry-run artifact from `37627f751c17dad42212f43fdd37255071d3e278`. All 24 bindings matched the predecessor. The 0% and 5% checks and post-release smoke tests covered ordinary Firebase access, D1/R2 health and the public profile response. Media verification passed on both frontend origins, including video range responses. Roll back to `b2178f68-46f3-4154-b1ed-311d78ab33a4`, retained at 0%. [GitHub release gate](https://github.com/atom2048/Connect/actions/runs/52910541891)
+
+## Parallel feed request release
+
+Both production domains were promoted to Vercel deployment `dpl_Hnh1pmbNCaJ6CytXLuUCiBtnatBH` built from `06ad5a5aecf92e4f8049f211515fb37cfb81ffa9`. All 299 staged source files matched the clean Git archive. The staged root, health and service worker returned HTTP 200. Both domains rendered ten trending posts before and after ordinary Firebase sign-in and loaded the Recommended and Friends tabs. The rollback predecessor is `dpl_B96VLoEyCiPYuHYy2jmjhXU7BbwK`. [GitHub release gate](https://github.com/atom2048/Connect/actions/runs/52911868887)
