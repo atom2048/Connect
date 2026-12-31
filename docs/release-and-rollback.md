@@ -46,3 +46,7 @@ Both frontend domains serve Vercel deployment `dpl_BeKCha2qdgRGwy8bBwAXzpwAVnUK`
 Cloudflare deployment `767078ae-dcc9-4425-bf57-670217bf54e4` serves version `b2178f68-46f3-4154-b1ed-311d78ab33a4` at 100%. The uploaded bundle matched the dry-run artifact from `705d77def813bf0f2fe6b0aaef8536d20a1e99e2` and inherited all 24 bindings. The release gate passed 370 unit and contract tests and 19 browser tests. An isolated Wrangler run also verified Better Auth session creation, D1 access boundaries and R2 comment attachments.
 
 The Worker passed read-only verification at 0% with an explicit version override and then served 5% before promotion. Both production origins passed the standard Firebase account checks, image loading and video playback with range responses after promotion. For a Worker rollback, move traffic back to `102fc20c-9448-485b-a927-1e6903cadd6e`, retained at 0%. [GitHub release gate](https://github.com/atom2048/Connect/actions/runs/52824426790)
+
+## Author profile batch release
+
+Both frontend domains serve Vercel deployment `dpl_B96VLoEyCiPYuHYy2jmjhXU7BbwK` built from `f34c6a8345e5b400a6ab57d1154ec092de422990`. All 298 staged source files matched the clean Git archive. Guest feed and trends used one projection request per list on both domains. A dedicated ordinary account opened trends and the author profile from both domains. Its rollback predecessor is `dpl_BeKCha2qdgRGwy8bBwAXzpwAVnUK`. [GitHub release gate](https://github.com/atom2048/Connect/actions/runs/52908569030)
