@@ -34,7 +34,7 @@ import {
   resolvePostQuoteSources,
 } from '../db.ts';
 import {
-  renderPostCard, renderComment,
+  getFirstPostImageURL, renderPostCard, renderComment,
   renderNotification, renderCreatePostForm,
   renderLoadingSpinner, renderEmptyState,
   renderLoadMoreButton, renderModal, createAvatarHTML,
@@ -1644,6 +1644,25 @@ export async function renderFeedPage(options: FeedRenderOptions = {}) {
 
 type LoadFeedPostsOptions = { refresh?: boolean; throwOnInitialFailure?: boolean; initialLoad?: InitialLoadProgress; initialLoadSessionId?: number; signal?: AbortSignal };
 
+function preloadFirstPublicPostImage(post: FeedPostViewModel): HTMLLinkElement | undefined {
+  if ((post.visibility || 'public') !== 'public') return;
+  const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+  if (connection?.saveData) return;
+
+  const image = getFirstPostImageURL(post);
+  if (!image?.startsWith('/media/posts/')) return;
+  const url = new URL(image, location.origin);
+  if (url.origin !== location.origin || !url.pathname.startsWith('/media/posts/') || url.searchParams.has('ticket')) return;
+
+  const preload = document.createElement('link');
+  preload.rel = 'preload';
+  preload.as = 'image';
+  preload.fetchPriority = 'high';
+  preload.href = url.href;
+  document.head.append(preload);
+  return preload;
+}
+
 async function loadFeedPosts({ refresh = false, throwOnInitialFailure = false, initialLoad, initialLoadSessionId, signal }: LoadFeedPostsOptions = {}) {
   const currentUser = getState('user');
   const run = initialLoadSessionId ?? initialLoad?.getSessionId();
@@ -1656,6 +1675,7 @@ async function loadFeedPosts({ refresh = false, throwOnInitialFailure = false, i
   feedState.loading = true;
   if (initialLoad && run !== undefined) initialLoad.startTask('page-request', run);
 
+  let imagePreload: HTMLLinkElement | undefined;
   try {
     const viewerId = currentUser?.uid || '';
     const seenPostIds = viewerId ? getSeenFeedPostIds(viewerId) : [];
@@ -1698,9 +1718,14 @@ async function loadFeedPosts({ refresh = false, throwOnInitialFailure = false, i
       cursor = result.cursor || null;
       feedState.loadedCount = result.loadedCount;
       if (fetchedPosts.length === 0) break;
+      const isNewPost = (post: FeedPostViewModel) => post.id && !existingIds.has(post.id) && (refresh || !feedState.renderedPostIds.has(post.id));
+      if (feedState.posts.length === 0) {
+        const first = fetchedPosts.find(isNewPost);
+        if (first) imagePreload = preloadFirstPublicPostImage(first);
+      }
       const enriched = await enrichPosts(fetchedPosts, viewerId, initialLoad, run, signal);
       if (!isCurrentRequest()) return;
-      uniqueEnriched = enriched.filter(post => post.id && !existingIds.has(post.id) && (refresh || !feedState.renderedPostIds.has(post.id)));
+      uniqueEnriched = enriched.filter(isNewPost);
       attempts += 1;
     }
 
@@ -1741,6 +1766,7 @@ async function loadFeedPosts({ refresh = false, throwOnInitialFailure = false, i
     }
     if (throwOnInitialFailure) throw e;
   } finally {
+    imagePreload?.remove();
     if (isCurrentGeneration()) feedState.loading = false;
   }
 }
