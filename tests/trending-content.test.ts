@@ -44,3 +44,35 @@ it('returns only recent public trends in popularity order for a signed-in viewer
     posts: [expect.objectContaining({ id: 'popular' }), expect.objectContaining({ id: 'recent' })],
   });
 });
+
+it('bundles public feed authors and keeps the feed available when projections fail', async () => {
+  const snapshot = (id: string, visibility: string) => {
+    const fields: Record<string, unknown> = { userId: id, visibility, createdAt: Date.now() };
+    return { id, exists: true, get: (key: string) => fields[key], data: () => fields };
+  };
+  const docs = [snapshot('public-author', 'public'), snapshot('private-author', 'private')];
+  const query = {
+    orderBy: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(),
+    get: vi.fn(async () => ({ docs, size: docs.length })),
+  };
+  const fetchProfiles = vi.fn(async () => Response.json({ profiles: [
+    { id: 'public-author', displayName: 'Public', email: 'fixture@example.invalid' },
+    { id: 'private-author', displayName: 'Private' },
+  ] }));
+  const handler = createContentHandler({ collection: () => query }, vi.fn(), fetchProfiles);
+  const response = { status: vi.fn().mockReturnThis(), json: vi.fn() };
+  const request = { method: 'POST', headers: {}, body: { action: 'feed', includeAuthorProfiles: true } };
+  await handler(request, response);
+  const [url] = fetchProfiles.mock.calls[0] as unknown as [URL];
+  expect(url.searchParams.getAll('id')).toEqual(['public-author']);
+  expect(response.json.mock.lastCall?.[0]).toMatchObject({
+    posts: [expect.objectContaining({ id: 'public-author' })],
+    authorProfiles: [{ id: 'public-author', displayName: 'Public', username: '', avatarUrl: '', avatarColor: '' }],
+  });
+  expect(response.json.mock.lastCall?.[0].authorProfiles[0]).not.toHaveProperty('email');
+
+  fetchProfiles.mockRejectedValueOnce(new TypeError('offline'));
+  await handler(request, response);
+  expect(response.status).toHaveBeenLastCalledWith(200);
+  expect(response.json.mock.lastCall?.[0]).not.toHaveProperty('authorProfiles');
+});

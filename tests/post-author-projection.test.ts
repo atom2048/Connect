@@ -64,3 +64,14 @@ describe('timeline author profiles', () => {
     expect((await pending)[projection.id]?.photoURL).toBe(projection.avatarUrl);
   });
 });
+
+it('uses bundled author data for a complete feed and falls back for a missing author', async () => {
+  const fetchProfiles = vi.fn(async () => Response.json({ profiles: [projection] }));
+  vi.stubGlobal('fetch', fetchProfiles);
+  const bundled = await getPostAuthorProfilesByIds([projection.id], undefined, [projection]);
+  expect(bundled[projection.id]?.photoURL).toBe(projection.avatarUrl);
+  expect(fetchProfiles).not.toHaveBeenCalled();
+  expect(getDocFromServer).not.toHaveBeenCalled();
+  await getPostAuthorProfilesByIds([projection.id], undefined, []);
+  expect(fetchProfiles).toHaveBeenCalledTimes(1);
+});

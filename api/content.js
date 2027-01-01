@@ -56,7 +56,30 @@ async function visibleSnapshots(db, viewerId, snapshots, now, blocked) {
   return candidates.filter(snapshot => visiblePost(snapshot.data(), viewerId, friendIds, now));
 }
 
-export function createContentHandler(db, verifyUser) {
+async function publicFeedAuthors(visible, fetchProfiles) {
+  const ids = [...new Set(visible.map(doc => doc.get('userId')).filter(validId))];
+  if (!ids.length || ids.length > 50) return undefined;
+  const url = new URL('https://connect-social-standalone.quest-live.workers.dev/api/profiles');
+  ids.forEach(id => url.searchParams.append('id', id));
+  const requested = new Set(ids);
+  try {
+    const response = await fetchProfiles(url, { redirect: 'error', signal: AbortSignal.timeout(350) });
+    if (!response.ok) return undefined;
+    const { profiles } = await response.json();
+    if (!Array.isArray(profiles)) return undefined;
+    return profiles.filter(p => requested.has(p?.id)).map(p => ({
+      id: p.id,
+      displayName: typeof p.displayName === 'string' ? p.displayName : '',
+      username: typeof p.username === 'string' ? p.username : '',
+      avatarUrl: typeof p.avatarUrl === 'string' ? p.avatarUrl : '',
+      avatarColor: typeof p.avatarColor === 'string' ? p.avatarColor : '',
+    }));
+  } catch {
+    return undefined;
+  }
+}
+
+export function createContentHandler(db, verifyUser, fetchProfiles = fetch) {
   return async function handler(req, res) {
     setApiHeaders(res, 'POST');
     if (req.method === 'OPTIONS') return res.status(204).end();
@@ -109,8 +132,12 @@ export function createContentHandler(db, verifyUser) {
         const merged = new Map(primary.docs.map(doc => [doc.id, doc]));
         recentPublished?.docs.forEach(doc => merged.set(doc.id, doc));
         const visible = await visibleSnapshots(db, viewerId, [...merged.values()], now, blocked);
+        const authorProfiles = action === 'feed' && !viewerId && !cursor && input.includeAuthorProfiles === true
+          ? await publicFeedAuthors(visible, fetchProfiles)
+          : undefined;
         return res.status(200).json({
           posts: visible.map(doc => serializeContent(doc)),
+          ...(authorProfiles && { authorProfiles }),
           cursor: primary.size === scanSize ? cursorFrom(primary.docs.at(-1)) : null,
         });
       }

@@ -361,7 +361,7 @@ function throwIfFeedAborted(signal?: AbortSignal): void {
   if (signal?.aborted) throw feedAbortError();
 }
 
-async function enrichPosts(posts: FeedPostViewModel[], currentUserId = '', initialLoad?: InitialLoadProgress, initialLoadSessionId?: number, signal?: AbortSignal): Promise<FeedPostViewModel[]> {
+async function enrichPosts(posts: FeedPostViewModel[], currentUserId = '', initialLoad?: InitialLoadProgress, initialLoadSessionId?: number, signal?: AbortSignal, authorProfiles?: unknown[]): Promise<FeedPostViewModel[]> {
   throwIfFeedAborted(signal);
   const run = initialLoadSessionId ?? initialLoad?.getSessionId();
   const report = (fraction: number, processedItems?: number, totalItems?: number): void => {
@@ -392,7 +392,7 @@ async function enrichPosts(posts: FeedPostViewModel[], currentUserId = '', initi
   await waitForInitialLoadDebugStep();
   throwIfFeedAborted(signal);
   const [profiles, states] = await Promise.all([
-    getPostAuthorProfilesByIds(authorIds, signal),
+    getPostAuthorProfilesByIds(authorIds, signal, authorProfiles),
     viewerStates,
   ]);
   throwIfFeedAborted(signal);
@@ -1716,7 +1716,7 @@ async function loadFeedPosts({ refresh = false, throwOnInitialFailure = false, i
       cursor = result.cursor || null;
       feedState.loadedCount = result.loadedCount;
       if (fetchedPosts.length === 0) break;
-      const enriched = await enrichPosts(fetchedPosts, viewerId, initialLoad, run, signal);
+      const enriched = await enrichPosts(fetchedPosts, viewerId, initialLoad, run, signal, result.authorProfiles);
       if (!isCurrentRequest()) return;
       uniqueEnriched = enriched.filter(post => post.id && !existingIds.has(post.id) && (refresh || !feedState.renderedPostIds.has(post.id)));
       attempts += 1;

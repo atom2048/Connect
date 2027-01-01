@@ -61,7 +61,7 @@ type FeedSignals = {
   likedUsers: Set<string>;
   hashtagAffinity: Map<string, number>;
 };
-type FeedResult = { posts: PostRecord[]; loadedCount: number };
+type FeedResult = { posts: PostRecord[]; loadedCount: number; authorProfiles?: unknown[] };
 type LikeRecord = FirestoreData & { id: string; postId?: string; userId?: string; commentId?: string; type?: string; createdAt?: TimestampLike | FieldValue };
 type BookmarkRecord = FirestoreData & { id: string; postId?: string; userId?: string; createdAt?: TimestampLike | FieldValue };
 type NotificationRecord = FirestoreData & { id: string; userId?: string; type?: string; fromUserId?: string; fromUser?: UserProfileRecord | null; fromUserDisplayName?: string; fromUserUsername?: string; fromUserPhotoURL?: string; fromUserAvatarColor?: string; eventId?: string; postId?: string; commentId?: string; storyId?: string; conversationId?: string; messageId?: string; threadId?: string; context?: string; deepLink?: string; read?: boolean; createdAt?: TimestampLike | FieldValue };
@@ -536,9 +536,15 @@ function currentPostAuthor(uid: string, profile: Record<string, unknown> | undef
 }
 
 /** Read the fields shown on timeline posts without loading the full account. */
-export async function getPostAuthorProfilesByIds(userIds: string[], signal?: AbortSignal): Promise<Record<string, UserProfileRecord | null>> {
+export async function getPostAuthorProfilesByIds(userIds: string[], signal?: AbortSignal, bundled?: unknown[]): Promise<Record<string, UserProfileRecord | null>> {
   const uniqueIds = [...new Set(userIds.filter(Boolean))];
   if (!uniqueIds.length || signal?.aborted) return {};
+
+  if (Array.isArray(bundled)) {
+    const byId = new Map(bundled.filter(isRecord).map(profile => [profile.id, profile]));
+    const ready = uniqueIds.map(uid => currentPostAuthor(uid, byId.get(uid)));
+    if (ready.every(author => author !== null)) return Object.fromEntries(ready.map(author => [author.id, author]));
+  }
 
   const timeoutMs = 2500;
   const deadline = Date.now() + timeoutMs;
@@ -1507,7 +1513,7 @@ function canViewPost(post: (Pick<PostRecord, 'scheduledAt' | 'visibility' | 'use
 }
 export type ContentCursor = { id: string; seconds: number; nanoseconds: number };
 
-async function readContent(input: Record<string, unknown>): Promise<{ posts?: unknown[]; comments?: unknown[]; cursor?: ContentCursor | null }> {
+async function readContent(input: Record<string, unknown>): Promise<{ posts?: unknown[]; comments?: unknown[]; cursor?: ContentCursor | null; authorProfiles?: unknown[] }> {
   const countRead = beginCommentCountRead();
   const user = auth.currentUser;
   const headers = new Headers({ 'Content-Type': 'application/json' });
@@ -1792,14 +1798,19 @@ export async function getFeedPosts(userId: string, cursor: number | ContentCurso
   let allPosts: PostRecord[] = [];
   let lastVisible: ContentCursor | null = null;
   let signals: FeedSignals;
+  let authorProfiles: unknown[] | undefined;
   const safePageSize = Math.min(Math.max(Number(pageSize) || 10, 1), 20);
   try {
     const [page, collectedSignals] = await Promise.all([
-      readContent({ action: 'feed', cursor: typeof cursor === 'object' ? cursor : null, limit: safePageSize }),
+      readContent({
+        action: 'feed', cursor: typeof cursor === 'object' ? cursor : null, limit: safePageSize,
+        ...(!userId && !cursor && { includeAuthorProfiles: true }),
+      }),
       rankingSignals,
     ]);
     signals = collectedSignals;
     lastVisible = page.cursor || null;
+    authorProfiles = page.authorProfiles;
     allPosts = (page.posts || []).filter(isRecord).map(data => toPostRecord(data, stringValue(data.id)));
   } catch (e) {
     const info = classifyStartupError(e);
@@ -1850,6 +1861,7 @@ export async function getFeedPosts(userId: string, cursor: number | ContentCurso
     posts: filtered,
     loadedCount: (typeof cursor === 'number' ? cursor : 0) + filtered.length,
     cursor: lastVisible,
+    authorProfiles,
   };
 }
 
