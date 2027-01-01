@@ -45,14 +45,18 @@ import { doc, getDoc, collection, updateDoc, serverTimestamp } from 'firebase/fi
 import type { AuthUser, Post, TimestampLike, UserProfile } from '../types/domain.ts';
 import { getPostContentKind, type PostContentKind } from '../contentKinds.ts';
 import {
-  applyLocalViewedStories,
-  decorateStoryAvatars,
   deletePostDraft,
   openImageViewer,
-  openStoryViewer,
   readPostDrafts,
   setupPostEventListeners,
 } from './home.ts';
+
+function decorateStoryAvatars(container: HTMLElement): void {
+  if (!getState('user') || !container.querySelector('[data-story-author-id]')) return;
+  void import('./stories.ts').then(({ decorateStoryAvatars }) => {
+    if (container.isConnected) return decorateStoryAvatars(container);
+  }).catch(() => {});
+}
 
 
 type ProfilePageParams = { uid?: string; username?: string };
@@ -331,8 +335,9 @@ export async function renderProfilePage(params: ProfilePageParams = {}): Promise
     currentUser ? getUserStoryGroup(targetUid, currentUser.uid).catch((): null => null) : null,
     !isOwnProfile && currentUser?.uid ? getFriendshipStatus(currentUser.uid, targetUid) : 'none',
   ]);
+  const storyUi = storyGroup?.stories.length ? await import('./stories.ts').catch((): null => null) : null;
   if (window.location.hash !== routeHash) return;
-  const profileStoryGroup = currentUser ? applyLocalViewedStories(
+  const profileStoryGroup = currentUser && storyUi ? storyUi.applyLocalViewedStories(
     [storyGroup],
     currentUser.uid,
   )[0] || null : null;
@@ -465,7 +470,7 @@ export async function renderProfilePage(params: ProfilePageParams = {}): Promise
   }
 
   document.getElementById('btn-profile-story')?.addEventListener('click', () => {
-    openStoryViewer(targetUid, profileStoryGroup ? [profileStoryGroup] : null);
+    void storyUi?.openStoryViewer(targetUid, profileStoryGroup ? [profileStoryGroup] : null);
   });
 
   setupProfileAskAiAndSearch(targetUid, profile.username || targetUid);
