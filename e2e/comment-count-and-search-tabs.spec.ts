@@ -163,6 +163,7 @@ test('keeps all five search tabs and their full labels on one row at mobile widt
   await page.goto('/legacy/#/explore?tab=trending');
   const list = page.getByRole('tablist');
   const tabs = list.getByRole('tab');
+  await expect(tabs).toHaveCount(5);
   for (const locale of ['ja', 'en']) {
     if (locale === 'en') {
       await page.evaluate(async () => {
