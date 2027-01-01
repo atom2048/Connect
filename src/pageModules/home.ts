@@ -1674,7 +1674,7 @@ async function loadFeedPosts({ refresh = false, throwOnInitialFailure = false, i
   feedState.loading = true;
   if (initialLoad && run !== undefined) initialLoad.startTask('page-request', run);
 
-  let imagePreload: HTMLLinkElement | undefined;
+  let pendingFeedImage: HTMLImageElement | undefined;
   try {
     const viewerId = currentUser?.uid || '';
     const seenPostIds = viewerId ? getSeenFeedPostIds(viewerId) : [];
@@ -1721,12 +1721,10 @@ async function loadFeedPosts({ refresh = false, throwOnInitialFailure = false, i
         const image = getFirstPostImageURL(toRenderPost(fetchedPosts[0]));
         const url = image?.startsWith('/media/posts/') ? new URL(image, location.origin) : null;
         if (url?.origin === location.origin && url.pathname.startsWith('/media/posts/')) {
-          imagePreload = document.createElement('link');
-          imagePreload.rel = 'preload';
-          imagePreload.as = 'image';
-          imagePreload.fetchPriority = 'high';
-          imagePreload.href = url.href;
-          document.head.append(imagePreload);
+          // Use the same image request as the rendered post so WebKit can reuse it.
+          pendingFeedImage = new Image();
+          pendingFeedImage.fetchPriority = 'high';
+          pendingFeedImage.src = url.href;
         }
       }
       const enriched = await enrichPosts(fetchedPosts, viewerId, initialLoad, run, signal);
@@ -1773,7 +1771,7 @@ async function loadFeedPosts({ refresh = false, throwOnInitialFailure = false, i
     }
     if (throwOnInitialFailure) throw e;
   } finally {
-    imagePreload?.remove();
+    if (!isCurrentRequest()) pendingFeedImage?.removeAttribute('src');
     if (isCurrentGeneration()) feedState.loading = false;
   }
 }
