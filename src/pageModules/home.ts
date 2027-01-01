@@ -1644,7 +1644,7 @@ export async function renderFeedPage(options: FeedRenderOptions = {}) {
   await loadFeedPosts({ throwOnInitialFailure: !cachedPage, initialLoad, initialLoadSessionId, signal: options.signal, refresh: cachedPage });
 
   // 無限スクロール
-  setupInfiniteScroll();
+  setupInfiniteScroll(options.signal);
   if (initialLoad && initialLoadSessionId !== undefined) initialLoad.completeTask('page-dom', initialLoadSessionId);
 }
 
@@ -1725,6 +1725,7 @@ async function loadFeedPosts({ refresh = false, throwOnInitialFailure = false, i
     } else {
       appendFeedPosts(uniqueEnriched);
     }
+    if (feedState.hasMore && uniqueEnriched.length) observeFeedEnd?.();
   } catch (e) {
     if (!isCurrentRequest()) return;
     const info = classifyStartupError(e);
@@ -1849,23 +1850,29 @@ function appendFeedPosts(posts: FeedPostViewModel[]): void {
   const fragment = document.createDocumentFragment();
   while (staging.firstChild) fragment.appendChild(staging.firstChild);
   container.appendChild(fragment);
-  recordVisiblePostViews(container);
   pruneFeedDom(container);
+  recordVisiblePostViews(container);
   bindFeedLoadMore(container);
 }
 
 function pruneFeedDom(container: HTMLElement): void {
   const cards = Array.from(container.querySelectorAll<HTMLElement>('.post-card[data-post-id]:not(.post-card-pruned)'));
-  if (cards.length <= FEED_DOM_SOFT_LIMIT) return;
-  const removable = cards.slice(0, Math.max(0, cards.length - FEED_DOM_SOFT_LIMIT));
-  removable.forEach(card => {
+  let excess = cards.length - FEED_DOM_SOFT_LIMIT;
+  for (const card of cards) {
+    if (excess <= 0) break;
+    if (card.contains(document.activeElement)
+      || Array.from(card.querySelectorAll('video')).some(video => !video.paused && !video.ended)) continue;
+    postViewObserver?.unobserve(card);
+    pendingPostViewTargets.delete(card);
+    cleanupPostVideoObservers(card);
     const postId = card.dataset.postId || '';
     const placeholder = document.createElement('div');
     placeholder.className = 'post-card post-card-pruned';
     placeholder.dataset.postId = postId;
     placeholder.innerHTML = `<span>${t('古い投稿を軽量表示にしました')}</span>${postId ? `<a href="#/post/${encodeURIComponent(postId)}" data-navigate>${t('開く')}</a>` : ''}`;
     card.replaceWith(placeholder);
-  });
+    excess -= 1;
+  }
 }
 
 function bindFeedLoadMore(container: HTMLElement): void {
@@ -4093,26 +4100,30 @@ function setupPostCreation() {
   updatePostFormState();
 }
 
-function setupInfiniteScroll() {
-  const observer = new IntersectionObserver(async (entries) => {
-    for (const entry of entries) {
-      if (entry.isIntersecting) {
-        const loadMore = entry.target.closest('#btn-load-more');
-        if (loadMore || feedState.hasMore) {
-          observer.unobserve(entry.target);
-          await loadFeedPosts();
-        }
-      }
-    }
-  }, { rootMargin: '200px' });
+let observeFeedEnd: (() => void) | undefined;
+
+function setupInfiniteScroll(signal?: AbortSignal): void {
+  const container = getEl('feed-container');
+  if (!container || signal?.aborted || typeof IntersectionObserver === 'undefined') return;
 
   const sentinel = document.createElement('div');
   sentinel.className = 'scroll-sentinel';
-  const container = getEl('feed-container');
-  if (container) {
-    container.appendChild(sentinel);
-    observer.observe(sentinel);
-  }
+  container.appendChild(sentinel);
+  const observer = new IntersectionObserver(entries => {
+    if (signal?.aborted || feedState.loading || !feedState.hasMore
+      || !entries.some(entry => entry.isIntersecting)) return;
+    observer.unobserve(sentinel);
+    void loadFeedPosts({ signal });
+  }, { rootMargin: '200px' });
+  const observe = (): void => {
+    if (sentinel.isConnected && !signal?.aborted && feedState.hasMore) observer.observe(sentinel);
+  };
+  observeFeedEnd = observe;
+  signal?.addEventListener('abort', () => {
+    observer.disconnect();
+    if (observeFeedEnd === observe) observeFeedEnd = undefined;
+  }, { once: true });
+  observe();
 }
 
 export function appendSavedComment(list: HTMLElement, comment: CommentViewModel, onDelete: (commentId: string) => void, onReply: (scope: ParentNode) => void): void {
