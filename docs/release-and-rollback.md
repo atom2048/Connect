@@ -66,3 +66,7 @@ Both production domains serve Vercel deployment `dpl_H2a4AC6K2TcR8cJro44nJCjrUkf
 ## Post metrics and current frontend release
 
 Vercel deployment `dpl_A6Wg8H1VbSCaj2CNLszrz4MoBYa5` was already live on both domains when the metrics release was checked. Its core frontend source files matched local `dcfa6aecb9a85c7e151838e8b14898d1d567aacb`, which contains metrics commit `d3c3918274f50bb7328707d77d75d9c832c14d8a` and the newer comment count and Explore tab work. The separate metrics-only stage was not promoted. Both domains displayed ten trending posts in guest and ordinary Firebase sessions and switched between the two authenticated home tabs. [Metrics commit release gate](https://github.com/atom2048/Connect/actions/runs/52952920138)
+
+## Timeline author projection release
+
+Vercel deployment `dpl_6SZUFyWua6fyrofX95aFRtCLpNVw` serves both production domains, built from `e5297e6db94e21a5d917b36ff8b6bf5057dc6252`. All 305 uploaded source files matched the clean Git archive. The stage root, health endpoint and service worker returned HTTP 200. The integration preserves the comment count, Explore layout and Android media changes. The authenticated and guest production smoke passed on both domains. The rollback predecessor is `dpl_FMZUguP1Du8q1bnrundFXz2AT9dZ`. [GitHub release gate](https://github.com/atom2048/Connect/actions/runs/53001352915)

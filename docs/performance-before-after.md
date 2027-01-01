@@ -195,3 +195,14 @@ Three alternating cold mobile Chromium runs compared the current production fron
 | Navigation to first post insertion | 8,100 ms | 7,375 ms | 8,004 / 8,228 ms | 7,296 / 8,349 ms |
 
 At three runs p95 is the maximum. These are preview and relay measurements. The fallback for missing, incomplete or slow Worker profiles is covered by local tests. The measurement excludes unrelated Firestore flows, field LCP and billing totals.
+
+Direct cold guest runs on the legacy production origin compared the Android media release with the integrated author release. Each side used three Chromium navigations with the same 390 × 844 viewport, 4× CPU throttling, 150 ms latency, 1.5 Mbps downstream and 750 Kbps upstream. Each navigation rendered 11 posts and 11 avatars. The first post image was the LCP element throughout.
+
+| Metric | Before median | After median | Before min / p95 | After min / p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Navigation to first post insertion | 5,401 ms | 4,102 ms | 5,012 / 5,936 ms | 3,923 / 4,140 ms |
+| Profile projection response to insertion | 834 ms | 172 ms | 720 / 842 ms | 171 / 205 ms |
+| LCP | 7,452 ms | 5,440 ms | 7,080 / 8,368 ms | 5,440 / 5,580 ms |
+| Browser Firestore resource entries | 4 | 0 | 4 / 4 | 0 / 0 |
+
+Median LCP fell 27.0% in these lab runs and remains above the target. Browser request counts are separate from billed Firestore document reads. Both live origins also displayed 10 trending posts before and after ordinary Firebase sign-in and kept all five Explore tabs on one row at 390 px.
