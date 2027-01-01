@@ -1601,7 +1601,19 @@ export async function renderFeedPage(options: FeedRenderOptions = {}) {
   `;
 
   // 初期データ読み込み
-  feedState.feedContainer = getEl('feed-posts');
+  const feedContainer = getEl('feed-posts');
+  feedState.feedContainer = feedContainer;
+  options.signal?.addEventListener('abort', () => {
+    if (feedState.feedContainer !== feedContainer) return;
+    cleanupPostVideoObservers(feedContainer);
+    feedLoadGeneration += 1;
+    feedState.feedContainer = null;
+    feedState.posts = [];
+    feedState.renderedPostIds.clear();
+    feedState.cursor = null;
+    feedState.loading = false;
+    feedState.hasMore = false;
+  }, { once: true });
   feedState.posts = [];
   feedState.loadedCount = 0;
   feedState.cursor = null;
@@ -1968,6 +1980,7 @@ function cleanupPostVideoObservers(scope: HTMLElement | null = null): void {
   observedPostVideos.forEach(video => {
     if (!video.isConnected || (scope && scope.contains(video))) {
       observer?.unobserve(video);
+      if (!video.paused) video.pause();
       observedPostVideos.delete(video);
       delete video.dataset.videoObserved;
     }

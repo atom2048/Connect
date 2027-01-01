@@ -1,7 +1,8 @@
 import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
 
-test('keeps loading successive feed pages and protects the focused post when pruning', async ({ page }) => {
+test('keeps loading successive feed pages and protects the focused post when pruning', async ({ page, context }) => {
+  test.setTimeout(60_000);
   await page.setViewportSize({ width: 390, height: 844 });
 
   const pages = 12;
@@ -39,6 +40,8 @@ test('keeps loading successive feed pages and protects the focused post when pru
     } });
   });
 
+  await page.goto('/legacy/#/explore?tab=trending');
+  await expect(page.locator('#trending-posts')).toHaveCount(1);
   await page.goto('/legacy/#/feed');
   const focusLink = page.locator('[data-post-id="pagination-post-0"] .post-author');
   await expect(focusLink).toBeVisible();
@@ -57,4 +60,18 @@ test('keeps loading successive feed pages and protects the focused post when pru
   const older = page.locator('#feed-posts > .post-card-pruned').first();
   await expect(older.getByRole('link')).toHaveAttribute('href', /#\/post\/pagination-post-\d+/);
   await expect(page.locator('#btn-load-more')).toHaveCount(0);
+
+  const devtools = await context.newCDPSession(page);
+  await devtools.send('HeapProfiler.enable');
+  await devtools.send('HeapProfiler.collectGarbage');
+  const withFeed = await devtools.send('Memory.getDOMCounters');
+  const timeOrigin = await page.evaluate(() => performance.timeOrigin);
+  await page.goto('/legacy/#/explore?tab=trending');
+  await expect(page.locator('#trending-posts')).toHaveCount(1);
+  await expect(page.locator('#feed-posts')).toHaveCount(0);
+  expect(await page.evaluate(() => performance.timeOrigin)).toBe(timeOrigin);
+  await expect.poll(async () => {
+    await devtools.send('HeapProfiler.collectGarbage');
+    return (await devtools.send('Memory.getDOMCounters')).nodes;
+  }).toBeLessThan(withFeed.nodes / 2);
 });
