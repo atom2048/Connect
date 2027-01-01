@@ -241,3 +241,17 @@ The previews were compared through the same loopback relay with five alternating
 | JavaScript resources | 1 | 12 |
 
 Three alternating cold runs per variant on locally served gzip-compressed builds and the same synthetic API fixture also started the feed request earlier (2,159 → 1,831 ms). First post insertion increased from 3,786 to 4,889 ms and median LCP increased from 4,412 to 5,736 ms. The earlier request did not establish a repeatable improvement in what users see. The experiment stayed in Preview. The required GitHub gate also reported a mobile Explore layout failure at 360 px in its runner, while the same targeted tests passed locally and the Vercel preview built. [Experimental GitHub gate](https://github.com/atom2048/Connect/actions/runs/53135088834)
+
+## First guest feed author response experiment
+
+Commit `92e2656` added an optional public author projection to the first guest feed response. The browser used it when the projection covered all required authors with migrated avatars. The existing profile lookup remained available when the Worker request timed out or returned incomplete data.
+
+Three alternating cold Chromium navigations per variant used the same loopback relay, 390 × 844 viewport, 4× CPU throttling, 150 ms network latency, 1.5 Mbps downstream and 750 Kbps upstream. Each navigation rendered 11 posts and 11 migrated avatars. No browser Firestore requests occurred in the samples.
+
+| Measurement | Production baseline | Author response preview |
+| --- | ---: | ---: |
+| Median first post insertion | 6,388 ms | 6,857 ms |
+| Median observed LCP | 7,464 ms | 8,012 ms |
+| Navigations with a separate profile request | 3 of 3 | 2 of 3 |
+
+The preview passed the release gate and a signed-in Home and Explore check. The preview remained unpromoted because the browser saved a request in one run and first post insertion was slower in all three comparisons. [Experimental GitHub gate](https://github.com/atom2048/Connect/actions/runs/53136593078)
