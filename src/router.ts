@@ -26,7 +26,7 @@ export function navigateTo(path: string): void {
   window.location.hash = path;
 }
 
-function getPath(): string {
+export function getPath(): string {
   const hash = window.location.hash || '#/feed';
   return (hash.replace(/^#/, '') || '/feed').split('?')[0] || '/feed';
 }

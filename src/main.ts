@@ -987,7 +987,11 @@ function updateNotificationBadges(count: number): void {
 }
 
 // アプリ起動
-document.addEventListener('DOMContentLoaded', initApp);
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', initApp, { once: true });
+} else {
+  void initApp();
+}
 
 
 

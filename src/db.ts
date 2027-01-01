@@ -6,6 +6,7 @@ import {
 } from 'firebase/firestore';
 import type { DocumentSnapshot, FieldValue, FirestoreData, QueryConstraint, QueryDocumentSnapshot, QuerySnapshot } from 'firebase/firestore';
 import { app, auth, db } from './firebase.ts';
+import { readContent as fetchContent, type ContentCursor } from './contentRequest.ts';
 import { beginCommentCountRead, reconcileCommentCounts } from './commentCounts.ts';
 import { ACTIVE_NOTIFICATION_TYPES, isActiveNotificationType, shouldCreateNotification } from './notificationDomain.ts';
 import { extractHashtagKeys } from './searchDomain.ts';
@@ -1505,22 +1506,10 @@ function canViewPost(post: (Pick<PostRecord, 'scheduledAt' | 'visibility' | 'use
   if (visibility === 'friends') return friendIds.includes(post.userId);
   return false;
 }
-export type ContentCursor = { id: string; seconds: number; nanoseconds: number };
+export type { ContentCursor } from './contentRequest.ts';
 
-async function readContent(input: Record<string, unknown>): Promise<{ posts?: unknown[]; comments?: unknown[]; cursor?: ContentCursor | null }> {
-  const countRead = beginCommentCountRead();
-  const user = auth.currentUser;
-  const headers = new Headers({ 'Content-Type': 'application/json' });
-  if (user) headers.set('Authorization', `Bearer ${await user.getIdToken()}`);
-  const response = await fetch('/api/content', { method: 'POST', headers, body: JSON.stringify(input), cache: 'no-store' });
-  if (!response.ok) {
-    const error = new Error('投稿の取得に失敗しました') as Error & { status?: number };
-    error.status = response.status;
-    throw error;
-  }
-  const payload = await response.json();
-  if (Array.isArray(payload.posts)) reconcileCommentCounts(payload.posts, countRead);
-  return payload;
+function readContent(input: Record<string, unknown>): ReturnType<typeof fetchContent> {
+  return fetchContent(input, auth.currentUser);
 }
 
 export async function resolveLegacyMediaURL(postId: string, source: string, commentId?: string): Promise<string> {

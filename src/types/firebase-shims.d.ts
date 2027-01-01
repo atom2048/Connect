@@ -27,6 +27,7 @@ declare module 'firebase/auth' {
   }
 
   export interface Auth {
+    authStateReady(): Promise<void>;
     languageCode: string | null;
     currentUser: User | null;
   }
