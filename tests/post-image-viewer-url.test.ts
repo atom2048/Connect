@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { toPost } from '../src/types/converters.ts';
 
 let renderPostCard: typeof import('../src/components.ts').renderPostCard;
+let getFirstPostImageURL: typeof import('../src/components.ts').getFirstPostImageURL;
 
 beforeAll(async () => {
   vi.stubGlobal('window', { matchMedia: () => ({ matches: false }), addEventListener: () => undefined });
@@ -22,7 +23,7 @@ beforeAll(async () => {
       return element;
     },
   });
-  ({ renderPostCard } = await import('../src/components.ts'));
+  ({ renderPostCard, getFirstPostImageURL } = await import('../src/components.ts'));
 });
 
 afterAll(() => vi.unstubAllGlobals());
@@ -63,6 +64,7 @@ describe('post image viewer URL resolution', () => {
     const markup = renderPostCard(post, { uid: 'author', displayName: 'Author', username: 'author' });
 
     expect(postImageSources(markup)).toEqual(resolvedUrls.map(url => ({ display: url, viewer: url })));
+    expect(getFirstPostImageURL(post)).toBe(resolvedUrls[0]);
     originalUrls.forEach(url => expect(markup).not.toContain(`data-image-url="${url}"`));
     expect(markup.match(/class="post-image-media-fallback"/g)).toHaveLength(3);
   });
@@ -78,6 +80,7 @@ describe('post image viewer URL resolution', () => {
     const markup = renderPostCard(post, { uid: 'author', displayName: 'Author', username: 'author' });
 
     expect(postImageSources(markup)).toEqual([{ display: legacyUrl, viewer: legacyUrl }]);
+    expect(getFirstPostImageURL(post)).toBe(legacyUrl);
     expect(markup).toContain('/media/posts/author/clip.mp4');
     expect(markup).toContain('post-image-media-fallback');
   });

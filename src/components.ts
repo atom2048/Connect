@@ -382,16 +382,25 @@ export function renderPostCard(post: RenderPost, author: Partial<UserProfile> | 
   `;
 }
 
-function renderPostImages(post: RenderPost): string {
-  type RenderPostImage = { url: string; sourceUrl: string };
+type RenderPostImage = { url: string; sourceUrl: string };
+
+function getPostImages(post: RenderPost): RenderPostImage[] {
   const attachmentImages: RenderPostImage[] = (post.attachments || [])
     .filter((attachment: Attachment) => attachment.kind === 'image' && attachment.url)
     .map((attachment: Attachment) => ({ url: attachmentDisplayURL(attachment), sourceUrl: attachment.url }));
   const legacyUrls = post.imageURLs && post.imageURLs.length > 0 ? post.imageURLs : (post.imageURL ? [post.imageURL] : []);
   const legacyImage = (url: string): RenderPostImage => ({ url, sourceUrl: url });
-  const images: RenderPostImage[] = attachmentImages.length > 0
+  return attachmentImages.length > 0
     ? [...attachmentImages, ...legacyUrls.filter((url) => !attachmentImages.some((image) => image.sourceUrl === url)).map(legacyImage)]
     : legacyUrls.map(legacyImage);
+}
+
+export function getFirstPostImageURL(post: RenderPost): string | undefined {
+  return getPostImages(post)[0]?.url;
+}
+
+function renderPostImages(post: RenderPost): string {
+  const images = getPostImages(post);
   if (images.length === 0) return '';
   const alts = Array.isArray(post.imageAlts) ? post.imageAlts : [];
   const count = images.length;
