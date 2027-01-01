@@ -53,10 +53,17 @@ describe('DM/story-reply/hashtag retirement contract', () => {
   });
 
   it('removes story reply input styling while retaining independent reactions', async () => {
-    const [home, style] = await Promise.all([source('src/pageModules/home.ts'), source('src/style.css')]);
-    expect(home).not.toContain('story-reply-bar');
-    expect(home).not.toContain('story-reply-input');
-    expect(home).toContain('story-reaction-bar');
+    const [home, stories, style] = await Promise.all([
+      source('src/pageModules/home.ts'),
+      source('src/pageModules/stories.ts'),
+      source('src/style.css'),
+    ]);
+    for (const page of [home, stories]) {
+      expect(page).not.toContain('story-reply-bar');
+      expect(page).not.toContain('story-reply-input');
+    }
+    expect(home).not.toContain('story-reaction-bar');
+    expect(stories).toContain('story-reaction-bar');
     expect(style).not.toContain('story-reply-input-row');
   });
 
