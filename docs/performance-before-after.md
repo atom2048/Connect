@@ -213,4 +213,16 @@ The feed now resumes its intersection observer after a successful page load and 
 
 A Chromium fixture loaded 12 pages and 120 synthetic posts. It retained 100 full cards, kept keyboard focus and provided links to the older posts. On the compiled production frontend, a same-document transition to Explore reduced the measured DOM node count from 12,547 to 321 after garbage collection. Requests for the synthetic fixture were intercepted in the browser.
 
-A short local comparison on 4× CPU throttling used two complete feed-to-Explore cycles per release. After the second cycle, retained nodes fell from 27,115 to 658 and JavaScript heap fell from 8,586,348 to 6,018,188 bytes. The two 30-minute runs were started separately from this short check. This result describes post-navigation retention in the fixture and is separate from field memory and dropped-frame measurements.
+A short local comparison on 4× CPU throttling used two complete feed-to-Explore cycles per release. After the second cycle, retained nodes fell from 27,115 to 658 and JavaScript heap fell from 8,586,348 to 6,018,188 bytes. The separate 30-minute comparison follows. This result describes post-navigation retention in the fixture and is separate from field memory and dropped-frame measurements.
+
+### Thirty-minute browsing sessions
+
+Two local Chromium sessions compared `04a2703` and `74d9838` using the same synthetic feed, 390 × 844 viewport and 4× CPU throttling. Both ran for 30 minutes and completed 30 cycles. Each cycle loaded 120 posts, verified 100 full cards, navigated to Explore in the same app, and sampled retained resources after garbage collection.
+
+| Retained resource after leaving Home | Before median | After median | Before range | After range |
+| --- | ---: | ---: | ---: | ---: |
+| DOM nodes | 27,115 | 658 | 27,115–27,116 | 658–659 |
+| JavaScript heap | 8,936,256 B | 6,386,172 B | 8,889,888–8,960,464 B | 6,385,532–6,391,388 B |
+| JavaScript listeners | 1,574 | 70 | 1,572–1,574 | 70–72 |
+
+The table uses the last five completed cycles from each session. The median retained JavaScript heap fell 28.5% in this fixture, below the 30% target. The measurements cover guest feed-to-Explore navigation. They leave field memory, signed-in long sessions and dropped-frame targets unverified.
