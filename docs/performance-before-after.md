@@ -255,3 +255,18 @@ Three alternating cold Chromium navigations per variant used the same loopback r
 | Navigations with a separate profile request | 3 of 3 | 2 of 3 |
 
 The preview passed the release gate and a signed-in Home and Explore check. The preview remained unpromoted because the browser saved a request in one run and first post insertion was slower in all three comparisons. [Experimental GitHub gate](https://github.com/atom2048/Connect/actions/runs/53136593078)
+
+## First guest feed image experiment
+
+Commit `5e4287a` started fetching a same-origin post image during profile enrichment when the first guest feed post had an eligible image. A preload link in the earlier revision fetched the same image twice in WebKit. Starting the regular image request early removed the duplicate. Compiled local cases in Chromium, Firefox and WebKit verified single image retrieval, text-only feed rendering, and navigation to Explore during pending profile resolution.
+
+Five alternating cold guest navigations per variant compared the production release with Preview through the same loopback relay. The Chromium profile used a 390 × 844 viewport, 4× CPU throttling, 150 ms latency, 1.5 Mbps downstream and 750 Kbps upstream. Each sample rendered 11 posts and 11 avatars, retrieved the lead image once and identified that image as LCP. Preview also rendered five trending posts after sign-in.
+
+| Median from navigation | Production baseline | Image preview |
+| --- | ---: | ---: |
+| First post image request start | 7,665 ms | 7,431 ms |
+| First post image response end | 8,566 ms | 8,353 ms |
+| First post insertion | 7,665 ms | 7,792 ms |
+| LCP | 9,648 ms | 9,828 ms |
+
+The preview's content request took longer under this relay profile (median 516 → 1,886 ms). Image completion was earlier in all five pairs, while LCP was later in four. In five matched runs per release on local production builds with a delayed profile fixture, the median image request started at 7,004 → 4,171 ms while LCP remained 7,832 → 7,840 ms. The experiment stayed in Preview because neither comparison showed a repeatable improvement in the timing of visible content. [Experimental GitHub gate](https://github.com/atom2048/Connect/actions/runs/53172933735)
