@@ -270,3 +270,15 @@ Five alternating cold guest navigations per variant compared the production rele
 | LCP | 9,648 ms | 9,828 ms |
 
 The preview's content request took longer under this relay profile (median 516 → 1,886 ms). Image completion was earlier in all five pairs, while LCP was later in four. In five matched runs per release on local production builds with a delayed profile fixture, the median image request started at 7,004 → 4,171 ms while LCP remained 7,832 → 7,840 ms. The experiment stayed in Preview because neither comparison showed a repeatable improvement in the timing of visible content. [Experimental GitHub gate](https://github.com/atom2048/Connect/actions/runs/53172933735)
+
+## Startup layout and profile module deferral
+
+The Windows Chromium trace used a 390 × 844 viewport, 4× CPU throttling, 150 ms latency, 1.5 Mbps downstream and 750 Kbps upstream on the legacy production origin. Two traces showed 1.08–1.14 seconds of layout around the initial shell and 1.21–1.25 seconds after the feed DOM was inserted. Moving the viewport read out of the hidden-navigation branch did not eliminate the long task. The median of the longest task in five alternating local fixture runs was 1,188 ms before that experiment and 1,189 ms after, so the change was discarded.
+
+In a browser-only diagnostic on the same production origin, Chromium reported Noto Sans JP for the Japanese text in both control runs and Yu Gothic for both substitution runs. The first major layout event took 960–1,162 ms with Noto Sans JP and 670–700 ms with Yu Gothic. This measured the local Windows font installed in the runner. Other platforms, typography and wrapping require verification before considering a stylesheet change.
+
+Commit `0cb1925` deferred existing profile-only compatibility code to a separate chunk. The initial production build fell from 193.05 to 185.37 kB gzip, a 4.0% reduction for that chunk. Three alternating Chromium runs per variant through a protected preview relay received 635,495 → 611,589 uncompressed JavaScript bytes and loaded no story chunk for Home or a normal signed-in profile. Each guest run rendered 11 posts and 11 avatars. The preview rendered five trending posts and opened the account's profile after sign-in.
+
+Median preview LCP was 8,880 → 8,704 ms, while median post insertion was 7,227 → 7,282 ms. The corresponding local fixture LCP was 6,460 → 6,496 ms across three alternating runs per variant. These comparisons establish the change in startup payload. The timing samples do not establish a repeatable change in LCP. [GitHub release gate](https://github.com/atom2048/Connect/actions/runs/53175233447)
+
+Four direct cold mobile navigations before promotion and four after promotion on the legacy public origin each rendered 11 posts and 11 avatars. Startup JavaScript transfer fell from 195,429 to 188,007 bytes in every run. Median LCP was 5,304 → 5,356 ms and median first post insertion was 3,798 → 3,921 ms. The direct lab runs establish a 3.8% transfer reduction for this release. The mobile LCP target remains open.
