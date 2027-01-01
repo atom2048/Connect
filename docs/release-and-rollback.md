@@ -70,3 +70,9 @@ Vercel deployment `dpl_A6Wg8H1VbSCaj2CNLszrz4MoBYa5` was already live on both do
 ## Timeline author projection release
 
 Vercel deployment `dpl_6SZUFyWua6fyrofX95aFRtCLpNVw` serves both production domains, built from `e5297e6db94e21a5d917b36ff8b6bf5057dc6252`. All 305 uploaded source files matched the clean Git archive. The stage root, health endpoint and service worker returned HTTP 200. The integration preserves the comment count, Explore layout and Android media changes. The authenticated and guest production smoke passed on both domains. The rollback predecessor is `dpl_FMZUguP1Du8q1bnrundFXz2AT9dZ`. [GitHub release gate](https://github.com/atom2048/Connect/actions/runs/53001352915)
+
+## Feed pagination and route cleanup release
+
+Both production domains serve Vercel deployment `dpl_EuoRRHvmfNJL176xEJ98WC2Rknu9`, built from `74d983863ee4ca7ac7aa47ee02410fcb7cb827b2`. All 306 uploaded source files matched the clean Git archive, and the staged root, health endpoint and service worker returned HTTP 200. Both public origins passed Firebase sign-in, guest and signed-in trends, the authenticated home tab switch and the mobile Explore tab check. A separate browser fixture against the production frontend exercised 120 posts and verified memory cleanup after navigation. The rollback predecessor is `dpl_6SZUFyWua6fyrofX95aFRtCLpNVw`. [GitHub release gate](https://github.com/atom2048/Connect/actions/runs/53103778166)
+
+The browser gate passed the pagination test on retry. A local trace reproduced an unrelated development-server reload while Vite re-optimized dependencies. The fixture configuration now prebundles its dependencies and isolates its cache per worktree. The cold pagination test passed five consecutive local runs with that configuration.

@@ -206,3 +206,11 @@ Direct cold guest runs on the legacy production origin compared the Android medi
 | Browser Firestore resource entries | 4 | 0 | 4 / 4 | 0 / 0 |
 
 Median LCP fell 27.0% in these lab runs and remains above the target. Browser request counts are separate from billed Firestore document reads. Both live origins also displayed 10 trending posts before and after ordinary Firebase sign-in and kept all five Explore tabs on one row at 390 px.
+
+## Feed pagination and route cleanup
+
+The feed now resumes its intersection observer after a successful page load and disconnects it on navigation. Pruning retains a card that contains focus or is playing a video. Route cleanup drops the old feed container, post data and video observers.
+
+A Chromium fixture loaded 12 pages and 120 synthetic posts. It retained 100 full cards, kept keyboard focus and provided links to the older posts. On the compiled production frontend, a same-document transition to Explore reduced the measured DOM node count from 12,547 to 321 after garbage collection. Requests for the synthetic fixture were intercepted in the browser.
+
+A short local comparison on 4× CPU throttling used two complete feed-to-Explore cycles per release. After the second cycle, retained nodes fell from 27,115 to 658 and JavaScript heap fell from 8,586,348 to 6,018,188 bytes. The two 30-minute runs were started separately from this short check. This result describes post-navigation retention in the fixture and is separate from field memory and dropped-frame measurements.
