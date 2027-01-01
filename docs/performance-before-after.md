@@ -226,3 +226,18 @@ Two local Chromium sessions compared `04a2703` and `74d9838` using the same synt
 | JavaScript listeners | 1,574 | 70 | 1,572–1,574 | 70–72 |
 
 The table uses the last five completed cycles from each session. The median retained JavaScript heap fell 28.5% in this fixture, below the 30% target. The measurements cover guest feed-to-Explore navigation. They leave field memory, signed-in long sessions and dropped-frame targets unverified.
+
+## Early feed startup experiment
+
+Commit `61021a9` started the first feed request after Firebase settled the browser's initial authentication state. The UI reused the result for the same account and first-page request. The preview verified one authenticated feed request after reload, no speculative feed request on a direct Explore entry, and ten trending posts.
+
+The previews were compared through the same loopback relay with five alternating cold guest navigations per variant. The Chromium profile used a 390 × 844 viewport, 4× CPU throttling, 150 ms network latency, 1.5 Mbps downstream and 750 Kbps upstream. Each sample showed 11 posts and measured the first post image as LCP.
+
+| Median from navigation | Production baseline | Startup preview |
+| --- | ---: | ---: |
+| First content request | 5,410 ms | 4,717 ms |
+| First post insertion | 7,174 ms | 7,226 ms |
+| LCP | 8,648 ms | 8,620 ms |
+| JavaScript resources | 1 | 12 |
+
+Three alternating cold runs per variant on locally served gzip-compressed builds and the same synthetic API fixture also started the feed request earlier (2,159 → 1,831 ms). First post insertion increased from 3,786 to 4,889 ms and median LCP increased from 4,412 to 5,736 ms. The earlier request did not establish a repeatable improvement in what users see. The experiment stayed in Preview. The required GitHub gate also reported a mobile Explore layout failure at 360 px in its runner, while the same targeted tests passed locally and the Vercel preview built. [Experimental GitHub gate](https://github.com/atom2048/Connect/actions/runs/53135088834)
