@@ -68,8 +68,31 @@ async function recordNavigation(page, label) {
   const diagnostic = diagnosticWindowMs
     ? await page.evaluate(async (windowMs) => {
         await new Promise(resolve => setTimeout(resolve, windowMs));
-        const { lcp, lcpCandidate } = window.connectLab;
-        return { lcp, lcpCandidate, sampleEndMs: performance.now() };
+        const { lcp, lcpCandidate, firstFeedPostDomMs, firstFeedImagePaintMs } = window.connectLab;
+        const image = document.querySelector('#feed-posts > .post-card img[data-post-media-image]');
+        const rect = image?.getBoundingClientRect();
+        const imageRequest = image?.currentSrc
+          ? performance.getEntriesByName(image.currentSrc, 'resource').at(-1)
+          : null;
+        const viewportArea = rect
+          ? Math.max(0, Math.min(innerWidth, rect.right) - Math.max(0, rect.left))
+            * Math.max(0, Math.min(innerHeight, rect.bottom) - Math.max(0, rect.top))
+          : 0;
+        return {
+          lcp,
+          lcpCandidate,
+          firstFeedPostDomMs,
+          firstFeedImage: image ? {
+            loaded: image.complete && image.naturalWidth > 0,
+            paintMs: firstFeedImagePaintMs,
+            viewportArea,
+            requestStartMs: imageRequest?.startTime ?? null,
+            responseStartMs: imageRequest?.responseStart ?? null,
+            responseEndMs: imageRequest?.responseEnd ?? null,
+            transferBytes: imageRequest?.transferSize ?? null,
+          } : null,
+          sampleEndMs: performance.now(),
+        };
       }, diagnosticWindowMs)
     : null;
   return { cache: label, ...data, diagnostic };
@@ -81,8 +104,8 @@ try {
     for (let run = 1; run <= repetitions; run += 1) {
       const context = await browser.newContext({ viewport: profile.viewport });
       try {
-        await context.addInitScript(() => {
-          const metrics = { lcp: null, lcpCandidate: null, cls: 0, longTasks: [] };
+        await context.addInitScript((diagnostics) => {
+          const metrics = { lcp: null, lcpCandidate: null, cls: 0, longTasks: [], firstFeedPostDomMs: null, firstFeedImagePaintMs: null };
           window.connectLab = metrics;
           const observe = (type, onEntry) => {
             if (!PerformanceObserver.supportedEntryTypes.includes(type)) return;
@@ -110,7 +133,22 @@ try {
             metrics.cls = Math.max(metrics.cls, sessionSum);
           });
           observe('longtask', entry => metrics.longTasks.push({ startTime: entry.startTime, duration: entry.duration }));
-        });
+          if (diagnostics) {
+            const imageIdentifier = 'connect-lab-feed-image';
+            observe('element', entry => {
+              if (entry.identifier === imageIdentifier && entry.renderTime > 0) metrics.firstFeedImagePaintMs ??= entry.renderTime;
+            });
+            const feedObserver = new MutationObserver(() => {
+              const feed = document.getElementById('feed-posts');
+              if (!feed) return;
+              if (feed.querySelector(':scope > .post-card')) metrics.firstFeedPostDomMs ??= performance.now();
+              const image = feed.querySelector(':scope > .post-card img[data-post-media-image]');
+              if (image) image.setAttribute('elementtiming', imageIdentifier);
+              if (image || feed.querySelector(':scope > .empty-state')) feedObserver.disconnect();
+            });
+            feedObserver.observe(document, { childList: true, subtree: true });
+          }
+        }, diagnosticWindowMs > 0);
         const page = await context.newPage();
         const session = await context.newCDPSession(page);
         await session.send('Emulation.setCPUThrottlingRate', { rate: profile.cpu });
