@@ -151,8 +151,13 @@ function trackBottomNavigationInset(): void {
   const nav = document.getElementById('bottom-nav');
   const style = document.documentElement.style;
   const properties = ['--bottom-nav-height', '--bottom-nav-bottom-offset', '--bottom-nav-content-inset'];
+  let frame: number | undefined;
 
-  const applyInset = (rect: Pick<DOMRectReadOnly, 'height' | 'bottom'> | null, viewportHeight: number): void => {
+  const update = (): void => {
+    frame = undefined;
+    const viewportHeight = window.innerHeight;
+    const bounds = nav && !nav.classList.contains('hidden') ? nav.getBoundingClientRect() : null;
+    const rect = bounds && bounds.height > 0 ? bounds : null;
     const values = [
       rect?.height ?? 0,
       rect ? Math.max(0, viewportHeight - rect.bottom) : 0,
@@ -164,36 +169,18 @@ function trackBottomNavigationInset(): void {
     });
   };
 
-  if (nav && typeof ResizeObserver !== 'undefined') {
-    const observer = new ResizeObserver(([entry]) => {
-      if (!entry) return;
-      // The fixed navigation has bottom: 0 and includes the safe area in its
-      // border box. Read its size after layout instead of forcing layout in rAF.
-      const height = entry.borderBoxSize?.[0]?.blockSize ?? nav.getBoundingClientRect().height;
-      applyInset(height > 0 ? { height, bottom: 0 } : null, 0);
-    });
-    observer.observe(nav, { box: 'border-box' });
-    stopTrackingBottomNavigation = () => observer.disconnect();
-    return;
-  }
-
-  let frame: number | undefined;
-
-  const update = (): void => {
-    frame = undefined;
-    const viewportHeight = window.innerHeight;
-    const bounds = nav && !nav.classList.contains('hidden') ? nav.getBoundingClientRect() : null;
-    applyInset(bounds && bounds.height > 0 ? bounds : null, viewportHeight);
-  };
-
   // Visibility, resize and viewport notifications can arrive together. Let
   // the route begin loading before measuring the resulting layout once.
   const schedule = (): void => {
     if (frame === undefined) frame = window.requestAnimationFrame(update);
   };
 
+  const resizeObserver = nav && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(schedule) : null;
   const mutationObserver = nav && typeof MutationObserver !== 'undefined' ? new MutationObserver(schedule) : null;
-  if (nav) mutationObserver?.observe(nav, { attributes: true, attributeFilter: ['class', 'style'] });
+  if (nav) {
+    resizeObserver?.observe(nav);
+    mutationObserver?.observe(nav, { attributes: true, attributeFilter: ['class', 'style'] });
+  }
   const viewport = window.visualViewport;
   window.addEventListener('resize', schedule, { passive: true });
   viewport?.addEventListener('resize', schedule, { passive: true });
@@ -201,6 +188,7 @@ function trackBottomNavigationInset(): void {
 
   stopTrackingBottomNavigation = () => {
     if (frame !== undefined) window.cancelAnimationFrame(frame);
+    resizeObserver?.disconnect();
     mutationObserver?.disconnect();
     window.removeEventListener('resize', schedule);
     viewport?.removeEventListener('resize', schedule);

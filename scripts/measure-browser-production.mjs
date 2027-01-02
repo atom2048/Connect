@@ -68,7 +68,7 @@ async function recordNavigation(page, label) {
   const diagnostic = diagnosticWindowMs
     ? await page.evaluate(async (windowMs) => {
         await new Promise(resolve => setTimeout(resolve, windowMs));
-        const { lcp, lcpCandidate, firstFeedPostDomMs, firstFeedImagePaintMs, startupGateClearedMs, longTasks } = window.connectLab;
+        const { lcp, lcpCandidate, firstFeedPostDomMs, firstFeedImagePaintMs, longTasks } = window.connectLab;
         const image = document.querySelector('#feed-posts > .post-card img[data-post-media-image]');
         const rect = image?.getBoundingClientRect();
         const imageRequest = image?.currentSrc
@@ -82,7 +82,6 @@ async function recordNavigation(page, label) {
           lcp,
           lcpCandidate,
           firstFeedPostDomMs,
-          startupGateClearedMs,
           longTasks,
           firstFeedImage: image ? {
             loaded: image.complete && image.naturalWidth > 0,
@@ -107,10 +106,7 @@ try {
       const context = await browser.newContext({ viewport: profile.viewport });
       try {
         await context.addInitScript((diagnostics) => {
-          const metrics = {
-            lcp: null, lcpCandidate: null, cls: 0, longTasks: [],
-            firstFeedPostDomMs: null, firstFeedImagePaintMs: null, startupGateClearedMs: null,
-          };
+          const metrics = { lcp: null, lcpCandidate: null, cls: 0, longTasks: [], firstFeedPostDomMs: null, firstFeedImagePaintMs: null };
           window.connectLab = metrics;
           const observe = (type, onEntry) => {
             if (!PerformanceObserver.supportedEntryTypes.includes(type)) return;
@@ -139,16 +135,6 @@ try {
           });
           observe('longtask', entry => metrics.longTasks.push({ startTime: entry.startTime, duration: entry.duration }));
           if (diagnostics) {
-            let sawStartupGate = false;
-            const gateObserver = new MutationObserver(() => {
-              if (document.getElementById('initial-load-gate')) {
-                sawStartupGate = true;
-              } else if (sawStartupGate) {
-                metrics.startupGateClearedMs = performance.now();
-                gateObserver.disconnect();
-              }
-            });
-            gateObserver.observe(document, { childList: true, subtree: true });
             const imageIdentifier = 'connect-lab-feed-image';
             observe('element', entry => {
               if (entry.identifier === imageIdentifier && entry.renderTime > 0) metrics.firstFeedImagePaintMs ??= entry.renderTime;

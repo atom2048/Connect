@@ -300,3 +300,18 @@ Three alternating warm mobile runs per variant on the legacy origin compared the
 Commit `f7a7338` reduced the ordinary first-key full-object path from one R2 HEAD plus one GET to one GET. The GET supplies metadata and bytes together. HTTP HEAD and byte-range requests still use object metadata. The Worker authorizes the request before reading R2, and retains the existing cache directives and media bytes. Both R2 calls count as Class B operations. This confirms one fewer operation on the ordinary path. The billing total remains unverified. [R2 Workers API reference](https://developers.cloudflare.com/r2/api/workers/workers-api-reference/) [R2 pricing](https://developers.cloudflare.com/r2/pricing/#class-b-operations)
 
 Five alternating direct Worker requests per version compared the same public image and verified identical bytes. Median time to headers was 797 → 622 ms. Median full response time was 852 → 673 ms. Full-response ranges were 799–962 ms before and 614–1,211 ms after, with the maximum serving as nearest-rank p95 in each five-sample set. This establishes a lower median for the sampled object. It leaves browser LCP, population p95, and other objects unverified by this comparison.
+
+## Bottom navigation observation experiment
+
+Three cold guest traces of the QR recovery release on the official origin found 1,594–2,632 ms of layout work inside a frame callback that reads the bottom navigation rectangle. The feed then caused a separate 1,699–2,480 ms layout. These Chromium traces used a 390 × 844 viewport, 4× CPU throttling, 150 ms latency, 1.5 Mbps downstream, and 750 Kbps upstream.
+
+Five alternating cold runs per variant compared production-mode builds served locally with the same 11 synthetic posts, image, author, and simulated API delays. The candidate at `35d453b` used the browser's measured border-box size from `ResizeObserver`. All ten runs recorded the lead feed image as the LCP element. Route and viewport inset checks passed, as did the branch's release gate. [GitHub release gate](https://github.com/atom2048/Connect/actions/runs/53295561985)
+
+| Lab metric | Baseline | ResizeObserver |
+| --- | ---: | ---: |
+| Synchronous navigation rectangle reads per run | 2 | 0 |
+| First post insertion, median | 8,906 ms | 9,697 ms |
+| Lead feed image LCP, median | 10,644 ms | 11,632 ms |
+| Lead feed image LCP, min / p95 | 10,168 / 11,424 ms | 10,652 / 12,068 ms |
+
+The lead image painted later in each matched pair. The candidate was discarded before production promotion. The browser diagnostic now records the start and duration of each reported long task so it can be aligned with post insertion and image paint. A second direct lab run on the official origin captured those timings in 12 cold and warm navigations with nine posts. For the three cold mobile runs, the median first-post insertion was 7,595 ms and median lead-image paint was 11,028 ms. Field LCP, INP, and CLS remain unverified. The December 2026 count in the existing Cloudflare RUM table was zero, and the public PageSpeed Insights API returned a quota error for both production origins. [CrUX reporting windows](https://developer.chrome.com/docs/crux/methodology/tools)
