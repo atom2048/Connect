@@ -3994,12 +3994,13 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   background: transparent;
   color: var(--muted);
   border-radius: var(--radius-sm);
-  min-inline-size: 0;
-  min-block-size: 48px;
+  min-inline-size: 44px;
+  min-block-size: 49px;
   padding: 8px 4px;
   white-space: nowrap;
   font-size: 13px;
   font-weight: 900;
+  transition: background-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
 }
 .explore-tab.active {
   background: var(--primary-lighter);
@@ -4083,8 +4084,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
     padding: 4px;
   }
   .explore-tab {
-    min-inline-size: 44px;
-    min-block-size: 49px;
     padding-inline: 2px;
     font-size: clamp(12px, 3.2vw, 13px);
   }
