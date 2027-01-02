@@ -4084,6 +4084,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   }
   .explore-tab {
     min-inline-size: 44px;
+    min-block-size: 49px;
     padding-inline: 2px;
     font-size: clamp(12px, 3.2vw, 13px);
   }

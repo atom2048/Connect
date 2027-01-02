@@ -175,7 +175,7 @@ test('keeps all five search tabs and their full labels on one row at mobile widt
     }
     for (const width of [320, 360, 390, 430, 520, 768]) {
       await page.setViewportSize({ width, height: 720 });
-      expect(await tabs.count()).toBe(5);
+      await expect(tabs).toHaveCount(5);
       const layout = await list.evaluate(element => {
         const row = element.getBoundingClientRect();
         const buttons = [...element.querySelectorAll('button')];
