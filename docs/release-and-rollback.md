@@ -94,3 +94,9 @@ The local release gate passed. The GitHub run for the Worker commit failed on th
 Vercel deployment `dpl_FivD8M4Z6xVorTq5PAE8SZUwi3QM` serves both domains from `1ca3597de38a4db7d3d438915e619c1d555fa921`. All 307 uploaded source files matched the Git archive. The production stage returned HTTP 200 for the root, health endpoint and service worker. Its served stylesheet matched the Explore sizing and transition changes. The QR camera-denial fixture passed on retry in the production build.
 
 The release gate checked all five labels and tap targets in Japanese and English at six widths. On both public origins, the real Explore route passed 320, 360, 390, 430, 520 and 768 px, including keyboard activation of News. At 320 px, the smallest measured tab was 44.1 px wide. Home, signed-in profiles and the five-post Trends list passed on both live origins. Roll back the frontend to `dpl_xCpSBU21cajcf7n3s2NfRMCNwQwb`. [GitHub release gate](https://github.com/atom2048/Connect/actions/runs/53262648510)
+
+## QR image recovery release
+
+Vercel deployment `dpl_B4kudYiKmczzsBfAYcPb6bN6BG2v` serves both domains from `1d0cfa0642f666b7518488903dbf19057ac45cb3`. All 307 uploaded source files matched the Git archive. The staged Friends bundle, D1 and R2 health response, and service worker passed verification. The production build passed 378 unit tests and 30 browser tests. The QR regression passed on its first attempt in that build and in five consecutive local runs.
+
+With camera permission denied in the test browser, a dedicated signed-in account opened Explore, received a readable error for an invalid QR image, selected a valid image and reached the other dedicated account's profile. Each public origin accepted a profile QR URL using the other public origin. Both live origins showed five trending posts. Roll back the frontend to `dpl_FivD8M4Z6xVorTq5PAE8SZUwi3QM`. [GitHub release gate](https://github.com/atom2048/Connect/actions/runs/53292341168)
