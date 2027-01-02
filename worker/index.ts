@@ -888,12 +888,15 @@ export async function media(request: Request, env: Env, key: string): Promise<Re
     let object: R2ObjectBody | null = null;
     let metadata: R2Object | null = null;
     for (const candidate of postMediaObjectKeys(key)) {
-      metadata = await env.MEDIA.head(candidate);
-      if (!metadata) continue;
-      // Do not try the other namespace when the object exists but its range is unsatisfiable.
-      if (requestedRange && !resolveMediaByteRange(requestedRange, metadata.size)) break;
+      // A full R2 GET includes metadata. Only a byte range needs the size upfront.
+      if (requestedRange) {
+        metadata = await env.MEDIA.head(candidate);
+        if (!metadata) continue;
+        // An unsatisfiable range on this object must not select another namespace.
+        if (!resolveMediaByteRange(requestedRange, metadata.size)) break;
+      }
       object = await env.MEDIA.get(candidate, requestedRange ? { range: requestedRange } : undefined);
-      break;
+      if (object || requestedRange) break;
     }
     if (!object && rangeRequested) {
       if (!metadata) return error('media_not_found', 404);

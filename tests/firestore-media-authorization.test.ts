@@ -97,16 +97,29 @@ describe('Firestore-synced R2 media authorization', () => {
   });
 
   it('serves an authorized migrated image without shared or persistent caching', async () => {
-    const { env, get } = mediaEnv(true);
+    const { env, get, head } = mediaEnv(true);
 
     const response = await media(new Request('https://worker.example.invalid/media/migration/synthetic-post/0.png'), env, 'migration/synthetic-post/0.png');
 
     expect(response.status).toBe(200);
     expect(await response.text()).toBe('synthetic image bytes');
     expect(get).toHaveBeenCalledOnce();
+    expect(head).not.toHaveBeenCalled();
     expect(response.headers.get('Cache-Control')).toBe('private, no-store');
     expect(response.headers.get('Vary')).toBe('Authorization, Cookie');
     expect(response.headers.get('Accept-Ranges')).toBe('bytes');
+  });
+
+  it('tries the old object key for a full read only when the canonical object is missing', async () => {
+    const { env, get, head } = mediaEnv(true);
+    const key = 'posts/synthetic-viewer/preview.webp';
+    get.mockResolvedValueOnce(null);
+    const response = await media(new Request('https://worker.example.invalid/media/' + key), env, key);
+
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe('synthetic image bytes');
+    expect(get.mock.calls.map(([objectKey]) => objectKey)).toEqual([key, 'synthetic-viewer/preview.webp']);
+    expect(head).not.toHaveBeenCalled();
   });
 
   it('authorizes a migrated R2 image referenced by a current profile avatar or cover', async () => {
