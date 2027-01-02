@@ -11,7 +11,8 @@ test('reads a QR image selected before the decoder finishes loading after camera
   let releaseDecoder!: () => void;
   const holdDecoder = new Promise<void>(resolve => { releaseDecoder = resolve; });
   let decoderRequests = 0;
-  await page.route(/\/[^?#]*jsqr[^?#]*\.js(?:\?|$)/i, async route => {
+  const decoderAsset = /\/[^?#]*jsqr[^?#]*\.js(?:\?|$)/i;
+  await page.route(decoderAsset, async route => {
     decoderRequests++;
     await holdDecoder;
     await route.continue();
@@ -22,8 +23,17 @@ test('reads a QR image selected before the decoder finishes loading after camera
       const { openFriendQrScanner } = await import('/src/pageModules/friends.ts');
       void openFriendQrScanner({ uid: 'self-profile' });
     });
+    const input = page.locator('#friend-qr-file');
+    const result = page.locator('#friend-qr-result');
+    await expect(page.locator('#friend-qr-scan-status')).toContainText('カメラを利用できません');
+    await input.setInputFiles({ name: 'broken.png', mimeType: 'image/png', buffer: Buffer.from('broken image') });
+    await expect(result).toContainText('画像を読み取れませんでした。');
+
     const code = await QRCode.toBuffer(`${baseURL}/#/profile/self-profile`, { width: 360, margin: 4 });
-    await page.locator('#friend-qr-file').setInputFiles({ name: 'connect-profile.png', mimeType: 'image/png', buffer: code });
+    const decoderStarted = page.waitForRequest(decoderAsset);
+    await input.setInputFiles({ name: 'connect-profile.png', mimeType: 'image/png', buffer: code });
+    await decoderStarted;
+    await expect(result).toHaveAttribute('aria-busy', 'true');
   } finally {
     releaseDecoder();
   }

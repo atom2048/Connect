@@ -481,7 +481,7 @@ export async function openFriendQrScanner(currentUser: CurrentUser): Promise<voi
             <textarea class="form-input" id="friend-qr-manual-input" rows="2"></textarea>
             <button class="btn btn-secondary btn-full" id="friend-qr-manual-btn">${t('確認する')}</button>
           </div>
-          <div id="friend-qr-result"></div>
+          <div id="friend-qr-result" aria-live="polite"></div>
         </div>
       </div>
     </div>
@@ -491,6 +491,8 @@ export async function openFriendQrScanner(currentUser: CurrentUser): Promise<voi
   let stopped = false;
   const video = getRequiredElement('friend-qr-video', HTMLVideoElement);
   const status = getOptionalElement('friend-qr-scan-status', HTMLElement);
+  const result = getRequiredElement('friend-qr-result', HTMLElement);
+  let readGeneration = 0;
   const close = () => {
     stopped = true;
     stream?.getTracks().forEach((track: MediaStreamTrack) => track.stop());
@@ -502,8 +504,18 @@ export async function openFriendQrScanner(currentUser: CurrentUser): Promise<voi
   });
   document.getElementById('friend-qr-manual-btn')?.addEventListener('click', async () => {
     const value = getOptionalElement('friend-qr-manual-input', HTMLTextAreaElement)?.value.trim();
-    if (value && await handleFriendQrPayload(value, currentUser)) stopCamera();
+    if (value && await confirmPayload(value)) stopCamera();
   });
+
+  async function confirmPayload(value: string, generation = ++readGeneration): Promise<boolean> {
+    const isCurrent = () => result.isConnected && generation === readGeneration;
+    result.setAttribute('aria-busy', 'true');
+    try {
+      return await handleFriendQrPayload(value, currentUser, result, isCurrent);
+    } finally {
+      if (isCurrent()) result.removeAttribute('aria-busy');
+    }
+  }
 
   function stopCamera() {
     stopped = true;
@@ -530,16 +542,26 @@ export async function openFriendQrScanner(currentUser: CurrentUser): Promise<voi
     const file = field.files?.[0];
     field.value = '';
     if (!file) return;
+    const generation = ++readGeneration;
+    const url = URL.createObjectURL(file);
+    const image = new Image();
+    result.replaceChildren();
+    result.setAttribute('aria-busy', 'true');
     try {
-      const bitmap = await createImageBitmap(file);
-      let payload = '';
-      try { payload = await decode(bitmap, bitmap.width, bitmap.height); }
-      finally { bitmap.close(); }
-      if (!video.isConnected) return;
+      image.src = url;
+      await image.decode();
+      if (!result.isConnected || generation !== readGeneration) return;
+      const payload = await decode(image, image.naturalWidth, image.naturalHeight);
+      if (!result.isConnected || generation !== readGeneration) return;
       if (!payload) throw new Error('QRコードが見つかりません');
-      if (await handleFriendQrPayload(payload, currentUser)) stopCamera();
+      if (await confirmPayload(payload, generation)) stopCamera();
     } catch {
-      if (status) status.textContent = '画像を読み取れませんでした。';
+      if (result.isConnected && generation === readGeneration) {
+        result.textContent = '画像を読み取れませんでした。';
+      }
+    } finally {
+      URL.revokeObjectURL(url);
+      if (generation === readGeneration) result.removeAttribute('aria-busy');
     }
   });
 
@@ -556,9 +578,9 @@ export async function openFriendQrScanner(currentUser: CurrentUser): Promise<voi
       if (stopped || !video.isConnected) return stopCamera();
       const payload = await decode(video, video.videoWidth, video.videoHeight);
       if (stopped || !video.isConnected) return stopCamera();
-      if (payload) {
+      if (payload && !result.hasAttribute('aria-busy')) {
         stopCamera();
-        await handleFriendQrPayload(payload, currentUser);
+        await confirmPayload(payload);
         return;
       }
       setTimeout((): void => {
@@ -576,13 +598,15 @@ export async function openFriendQrScanner(currentUser: CurrentUser): Promise<voi
   }
 }
 
-async function handleFriendQrPayload(payload: string, currentUser: CurrentUser): Promise<boolean> {
-  const result = document.getElementById('friend-qr-result');
-  if (!result) return false;
+async function handleFriendQrPayload(
+  payload: string, currentUser: CurrentUser, result: HTMLElement, isCurrent: () => boolean,
+): Promise<boolean> {
+  if (!isCurrent()) return false;
   try {
     const uid = profileIdFromQR(payload);
     if (!uid || uid === currentUser.uid) throw new Error('別のユーザーのConnectプロフィールURLを指定してください。');
     const target = toDisplayProfile(await getDisplayUserProfile(uid), uid);
+    if (!isCurrent()) return false;
     if (!target || !target.displayName) throw new Error('ユーザーが見つかりません。');
     result.innerHTML = `
       <div class="friend-qr-confirm">
@@ -596,6 +620,7 @@ async function handleFriendQrPayload(payload: string, currentUser: CurrentUser):
     result.querySelector('a')?.addEventListener('click', () => closeModalById('friend-qr-scan-modal'));
     return true;
   } catch (error) {
+    if (!isCurrent()) return false;
     result.innerHTML = `<div class="form-error">${escapeHtml(error instanceof Error ? error.message : 'QRコードを確認できませんでした')}</div>`;
     return false;
   }
