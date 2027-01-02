@@ -176,21 +176,36 @@ test('keeps all five search tabs and their full labels on one row at mobile widt
     for (const width of [320, 360, 390, 430, 520, 768]) {
       await page.setViewportSize({ width, height: 720 });
       expect(await tabs.count()).toBe(5);
-      const fit = await list.evaluate(element => {
+      const layout = await list.evaluate(element => {
         const row = element.getBoundingClientRect();
         const buttons = [...element.querySelectorAll('button')];
-        return element.scrollWidth === element.clientWidth && row.right <= window.innerWidth
-          && buttons.every(button => {
+        return {
+          rowFits: element.scrollWidth === element.clientWidth && row.right <= window.innerWidth,
+          buttons: buttons.map(button => {
             const box = button.getBoundingClientRect();
             const range = document.createRange();
             range.selectNodeContents(button);
-            const lines = range.getClientRects();
             const text = range.getBoundingClientRect();
-            return box.top === buttons[0].getBoundingClientRect().top && box.height >= 48
-              && box.width >= 44 && lines.length === 1 && text.left >= box.left && text.right <= box.right;
-          });
+            return {
+              label: button.textContent,
+              firstRow: box.top === buttons[0].getBoundingClientRect().top,
+              width: box.width,
+              height: box.height,
+              lines: range.getClientRects().length,
+              textFits: text.left >= box.left && text.right <= box.right,
+            };
+          }),
+        };
       });
-      expect(fit, `${locale}, ${width}px`).toBe(true);
+      expect(layout.rowFits, `${locale}, ${width}px`).toBe(true);
+      for (const button of layout.buttons) {
+        const label = `${locale}, ${width}px, ${button.label}`;
+        expect(button.firstRow, label).toBe(true);
+        expect(button.width, label).toBeGreaterThanOrEqual(44);
+        expect(button.height, label).toBeGreaterThanOrEqual(48);
+        expect(button.lines, label).toBe(1);
+        expect(button.textFits, label).toBe(true);
+      }
     }
   }
   await page.setViewportSize({ width: 320, height: 720 });

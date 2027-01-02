@@ -4078,11 +4078,12 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .news-article-card small { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 520px) {
   .explore-tabs {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.22fr) minmax(0, 1.12fr) minmax(0, .84fr) minmax(0, 1.12fr);
+    grid-template-columns: minmax(min-content, 1fr) minmax(min-content, 1.22fr) minmax(min-content, 1.12fr) minmax(min-content, .84fr) minmax(min-content, 1.12fr);
     gap: 2px;
     padding: 4px;
   }
   .explore-tab {
+    min-inline-size: 44px;
     padding-inline: 2px;
     font-size: clamp(12px, 3.2vw, 13px);
   }
