@@ -82,3 +82,15 @@ Vercel deployment `dpl_xCpSBU21cajcf7n3s2NfRMCNwQwb` on `0cb19256cabcb6a713dd244
 The browser gate passed the pagination test on retry. A local trace reproduced an unrelated development-server reload while Vite re-optimized dependencies. The fixture configuration now prebundles its dependencies and isolates its cache per worktree. The cold pagination test passed five consecutive local runs with that configuration.
 
 Both domains also passed the same-origin PWA manifest check, offline fallback response, and recovery to ten trending posts when the connection returned. The production frontend loaded all 120 synthetic feed posts with correct focus and older-post links in Chromium, Firefox and WebKit.
+
+## Full-object R2 read release
+
+Cloudflare deployment `125c9b6e-acc2-4faa-91a9-b9f24b2cadc6` serves Worker version `c3d8a5b5-df6e-4acf-856e-a3220a2c2ba8` at 100%, built from `f7a7338c59a0205f509e2a83c76f7e0b2801710f`. The verified bundle upload retained all 24 bindings, runtime options, and handlers of the predecessor. The 0% override and 5% checks exercised D1 and R2 health, the two allowed origins, ordinary Firebase account authorization, byte-for-byte image responses, HEAD, valid ranges, and missing-object behavior. After promotion both frontend domains served the same media, played video with HTTP 206, and displayed Home, Explore trends and signed-in profiles. The direct signed-in Worker profile passed without an override. Roll back to `fd0654e9-78cc-4ed5-bffa-ad21b5a8ad15`, retained at 0%.
+
+The local release gate passed. The GitHub run for the Worker commit failed on the 320 px Explore layout fixture in its Linux runner. [Worker commit GitHub run](https://github.com/atom2048/Connect/actions/runs/53260354248)
+
+## Explore tab sizing release
+
+Vercel deployment `dpl_FivD8M4Z6xVorTq5PAE8SZUwi3QM` serves both domains from `1ca3597de38a4db7d3d438915e619c1d555fa921`. All 307 uploaded source files matched the Git archive. The production stage returned HTTP 200 for the root, health endpoint and service worker. Its served stylesheet matched the Explore sizing and transition changes. The QR camera-denial fixture passed on retry in the production build.
+
+The release gate checked all five labels and tap targets in Japanese and English at six widths. On both public origins, the real Explore route passed 320, 360, 390, 430, 520 and 768 px, including keyboard activation of News. At 320 px, the smallest measured tab was 44.1 px wide. Home, signed-in profiles and the five-post Trends list passed on both live origins. Roll back the frontend to `dpl_xCpSBU21cajcf7n3s2NfRMCNwQwb`. [GitHub release gate](https://github.com/atom2048/Connect/actions/runs/53262648510)
